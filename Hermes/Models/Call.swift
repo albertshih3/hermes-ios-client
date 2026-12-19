@@ -770,7 +770,10 @@ struct MockCallAdapter: Sendable {
             guard answerResolutionByActionID[actionID] == nil else { return }
             answerResolutionByActionID[actionID] = false
             failedAnswerActionIDs.append(actionID)
-            activeRemoteIdentities.remove(identity)
+            // A failed second answer tap must not drop remote work that the
+            // first in-flight or connected answer still owns; lifecycle-ending
+            // effects (endSystemCall/hangup/decline) remove the identity.
+            _ = identity
         case .declineRemote(let identity):
             declinedIdentities.append(identity)
             systemCallIDs.removeValue(forKey: identity)

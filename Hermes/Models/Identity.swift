@@ -70,6 +70,7 @@ enum RouteSource: Equatable, Sendable {
 struct DefaultTicket: Equatable, Sendable {
     let scope: AccountScope
     let generation: Int
+    let logoutGeneration: Int
 }
 
 /// Result of resolving a previously captured default ticket.
@@ -95,7 +96,7 @@ struct LiveSessionRouter: Sendable {
     private var explicitTargets: [AccountScope: SessionKey] = [:]
     private var acceptedPushRouteIDs: [AccountScope: Set<String>] = [:]
     private var generationByScope: [AccountScope: Int] = [:]
-    private var purgedAccountIDs: Set<String> = []
+    private var logoutGenerationByAccount: [String: Int] = [:]
 
     init() {}
 
@@ -147,13 +148,19 @@ struct LiveSessionRouter: Sendable {
 
     /// Captures a ticket for an asynchronous default-route lookup.
     func beginDefaultResolution(for scope: AccountScope) -> DefaultTicket {
-        DefaultTicket(scope: scope, generation: generationByScope[scope] ?? 0)
+        DefaultTicket(
+            scope: scope,
+            generation: generationByScope[scope] ?? 0,
+            logoutGeneration: logoutGenerationByAccount[scope.accountID] ?? 0
+        )
     }
 
-    /// Completes a default lookup. If a push or explicit selection landed after
-    /// the ticket was issued, the late default loses and reports the winner.
+    /// Completes a default lookup. If the account logged out after this ticket
+    /// was issued it is cancelled; later logins take fresh tickets with the new
+    /// logout generation. If a push or explicit selection landed after the
+    /// ticket was issued, the late default loses and reports the winner.
     func resolveDefault(_ ticket: DefaultTicket, defaultConversationID: String) -> DefaultResolution {
-        if purgedAccountIDs.contains(ticket.scope.accountID) {
+        if ticket.logoutGeneration != (logoutGenerationByAccount[ticket.scope.accountID] ?? 0) {
             return .cancelled
         }
         let current = generationByScope[ticket.scope] ?? 0
@@ -178,7 +185,7 @@ struct LiveSessionRouter: Sendable {
         explicitTargets = explicitTargets.filter { $0.key.accountID != accountID }
         acceptedPushRouteIDs = acceptedPushRouteIDs.filter { $0.key.accountID != accountID }
         generationByScope = generationByScope.filter { $0.key.accountID != accountID }
-        purgedAccountIDs.insert(accountID)
+        logoutGenerationByAccount[accountID, default: 0] += 1
     }
 
     private mutating func bump(_ scope: AccountScope) {

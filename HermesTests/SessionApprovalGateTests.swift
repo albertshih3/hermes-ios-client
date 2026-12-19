@@ -175,8 +175,8 @@ struct SessionApprovalGateTests {
         let delayedA = gate.decide(token: tokenA, choice: .allowOnce, now: 1)
         #expect(delayedA == .rejected(.staleDecisionToken))
         #expect(gate.activeApprovalIDs == ["req-1"])
-        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: "epoch-B", scope: scope) == nil)
-        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: "epoch-A", scope: scope) == nil)
+        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: "epoch-B", scope: scope, conversationID: "conv-1") == nil)
+        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: "epoch-A", scope: scope, conversationID: "conv-1") == nil)
 
         guard let tokenB = presentedToken(gate, rpcRequestID: "req-1") else {
             Issue.record("Expected fresh token B")
@@ -189,9 +189,9 @@ struct SessionApprovalGateTests {
         #expect(acceptedB == .accepted(rpcRequestID: "req-1", choice: .allowOnce))
         let duplicateB = gate.decide(token: tokenB, choice: .allowOnce, now: 3)
         #expect(duplicateB == .rejected(.alreadyResolved))
-        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: "epoch-B", scope: scope) == .allowOnce)
-        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: "epoch-A", scope: scope) == nil)
-        #expect(gate.approvals.isClosed(rpcRequestID: "req-1", connectionEpoch: "epoch-A", scope: scope))
+        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: "epoch-B", scope: scope, conversationID: "conv-1") == .allowOnce)
+        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: "epoch-A", scope: scope, conversationID: "conv-1") == nil)
+        #expect(gate.approvals.isClosed(rpcRequestID: "req-1", connectionEpoch: "epoch-A", scope: scope, conversationID: "conv-1"))
     }
 
     @Test func changedSameKeyOfferReplacesOldAndInvalidatesOldToken() {
@@ -230,7 +230,7 @@ struct SessionApprovalGateTests {
         let staleA = gate.decide(token: tokenA, choice: .allowOnce, now: 1)
         #expect(staleA == .rejected(.staleDecisionToken))
         #expect(gate.activeApprovals().first?.id == "business-B")
-        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: epoch, scope: scope) == nil)
+        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
 
         let freshB = decideFresh(&gate, rpcRequestID: "req-1", now: 2)
         #expect(freshB == .accepted(rpcRequestID: "req-1", choice: .allowOnce))
@@ -311,7 +311,7 @@ struct SessionApprovalGateTests {
         #expect(crossSession == .rejected(.staleDecisionToken))
         #expect(gateB.activeApprovalIDs == ["req-1"])
         #expect(
-            gateB.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: epoch, scope: scope)
+            gateB.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-2")
                 == nil
         )
         #expect(gateA.activeApprovalIDs == ["req-1"])
@@ -735,7 +735,7 @@ struct SessionApprovalGateTests {
         )
 
         // Scope B request in scope A gate recovery is rejected.
-        let foreignRequest = request("req-foreign", scope: otherScope)
+        let foreignRequest = request("req-foreign", scope: otherScope, conversationID: "conv-1")
         let foreignRecovery = gateA.applyRecovery(
             recovery(
                 epoch: epoch,
@@ -751,5 +751,257 @@ struct SessionApprovalGateTests {
         #expect(!gateB.isSuspended)
         let decisionB = decideFresh(&gateB, rpcRequestID: "req-1", now: 1)
         #expect(decisionB == .accepted(rpcRequestID: "req-1", choice: .allowOnce))
+    }
+
+    @Test func ordinaryReplayChangedOpenRequestContentSuspendsAndRequiresCoveringRecovery() {
+        var gate = makeGate()
+        _ = gate.applyGatewayReady(epoch: epoch)
+        let seed = gate.applyRecovery(
+            recovery(
+                epoch: epoch,
+                latestSeq: 1,
+                entries: [requestEntry("e1", seq: 1, epoch: epoch, rpcID: "req-1", title: "A")],
+                openRequests: [request("req-1", title: "A")]
+            )
+        )
+        guard case .applied = seed else {
+            Issue.record("Expected seed recovery")
+            return
+        }
+        guard let tokenA = presentedToken(gate, rpcRequestID: "req-1") else {
+            Issue.record("Expected token A")
+            return
+        }
+        #expect(gate.activeApprovals().first?.title == "A")
+
+        // Ordinary contiguous entry with changed content under the open RPC ID.
+        let conflictBatch = ReplayBatch(
+            epoch: epoch,
+            latestSeq: 2,
+            entries: [
+                StreamEntry(
+                    id: "e2",
+                    epoch: epoch,
+                    seq: 2,
+                    payload: .serverRequest(request("req-1", title: "B"))
+                )
+            ]
+        )
+        let conflictResult = gate.apply(conflictBatch)
+        #expect(conflictResult == .malformedBatch(.conflictingRequest))
+        #expect(gate.replay.cursor == StreamCursor(epoch: epoch, lastSeq: 1))
+        #expect(gate.isSuspended)
+        #expect(gate.activeApprovalIDs.isEmpty)
+        #expect(gate.presentedApprovals().isEmpty)
+        let blockedDuringSuspension = gate.decide(token: tokenA, choice: .allowOnce, now: 1)
+        #expect(blockedDuringSuspension == .rejected(.suspended))
+        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
+
+        // Recovery below observed high-water 2 is rejected.
+        let incomplete = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 1, openRequests: [request("req-1", title: "A")])
+        )
+        #expect(
+            incomplete
+                == .recoveryRejected(.incompleteCoverage(requiredSeq: 2, receivedSeq: 1))
+        )
+        #expect(gate.isSuspended)
+        let blockedAfterIncomplete = gate.decide(token: tokenA, choice: .allowOnce, now: 2)
+        #expect(blockedAfterIncomplete == .rejected(.suspended))
+
+        // Covering recovery re-offers authoritative A; old token is stale and
+        // does not consume the fresh presentation.
+        let covering = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 2, openRequests: [request("req-1", title: "A")])
+        )
+        guard case .applied = covering else {
+            Issue.record("Expected covering recovery after conflict")
+            return
+        }
+        #expect(!gate.isSuspended)
+        #expect(gate.replay.cursor == StreamCursor(epoch: epoch, lastSeq: 2))
+        #expect(gate.activeApprovals().first?.title == "A")
+        let staleA = gate.decide(token: tokenA, choice: .allowOnce, now: 3)
+        #expect(staleA == .rejected(.staleDecisionToken))
+        #expect(gate.activeApprovalIDs == ["req-1"])
+        #expect(gate.approvals.resolution(rpcRequestID: "req-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
+        guard let freshToken = presentedToken(gate, rpcRequestID: "req-1") else {
+            Issue.record("Expected fresh token")
+            return
+        }
+        let accepted = gate.decide(token: freshToken, choice: .allowOnce, now: 4)
+        #expect(accepted == .accepted(rpcRequestID: "req-1", choice: .allowOnce))
+        let duplicate = gate.decide(token: freshToken, choice: .allowOnce, now: 5)
+        #expect(duplicate == .rejected(.alreadyResolved))
+    }
+
+    @Test func conflictingOpenRequestWithinSingleBatchSuspendsAndRequiresCoveringRecovery() {
+        var gate = makeGate()
+        _ = gate.applyGatewayReady(epoch: epoch)
+        let seed = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 0, openRequests: [])
+        )
+        guard case .applied = seed else {
+            Issue.record("Expected empty seed recovery")
+            return
+        }
+
+        let conflictBatch = ReplayBatch(
+            epoch: epoch,
+            latestSeq: 2,
+            entries: [
+                StreamEntry(
+                    id: "e1",
+                    epoch: epoch,
+                    seq: 1,
+                    payload: .serverRequest(request("req-1", title: "A"))
+                ),
+                StreamEntry(
+                    id: "e2",
+                    epoch: epoch,
+                    seq: 2,
+                    payload: .serverRequest(request("req-1", title: "B"))
+                )
+            ]
+        )
+        let result = gate.apply(conflictBatch)
+        #expect(result == .malformedBatch(.conflictingRequest))
+        #expect(gate.replay.cursor == StreamCursor(epoch: epoch, lastSeq: 0))
+        #expect(gate.isSuspended)
+        #expect(gate.activeApprovalIDs.isEmpty)
+
+        let incomplete = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 1, openRequests: [request("req-1", title: "A")])
+        )
+        #expect(
+            incomplete
+                == .recoveryRejected(.incompleteCoverage(requiredSeq: 2, receivedSeq: 1))
+        )
+        #expect(gate.isSuspended)
+
+        let covering = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 2, openRequests: [request("req-1", title: "A")])
+        )
+        guard case .applied = covering else {
+            Issue.record("Expected covering recovery")
+            return
+        }
+        #expect(gate.activeApprovals().first?.title == "A")
+        let accepted = decideFresh(&gate, rpcRequestID: "req-1", now: 1)
+        #expect(accepted == .accepted(rpcRequestID: "req-1", choice: .allowOnce))
+    }
+
+    @Test func conflictingSequenceInOrdinaryBatchSuspendsAndInvalidatesOldToken() {
+        var gate = makeGate()
+        _ = gate.applyGatewayReady(epoch: epoch)
+        let seed = gate.applyRecovery(
+            recovery(
+                epoch: epoch,
+                latestSeq: 1,
+                entries: [requestEntry("e1", seq: 1, epoch: epoch, rpcID: "req-1", title: "A")],
+                openRequests: [request("req-1", title: "A")]
+            )
+        )
+        guard case .applied = seed else {
+            Issue.record("Expected seed recovery")
+            return
+        }
+        guard let tokenA = presentedToken(gate, rpcRequestID: "req-1") else {
+            Issue.record("Expected token A")
+            return
+        }
+
+        // Sequence 2 holds two different entries: reply a and resolution b.
+        let conflictingBatch = ReplayBatch(
+            epoch: epoch,
+            latestSeq: 2,
+            entries: [
+                StreamEntry(
+                    id: "a",
+                    epoch: epoch,
+                    seq: 2,
+                    payload: .reply(
+                        ChatMessage(
+                            id: "reply-a",
+                            role: .assistant,
+                            text: "a",
+                            timestamp: Date(timeIntervalSince1970: 10)
+                        )
+                    )
+                ),
+                StreamEntry(
+                    id: "b",
+                    epoch: epoch,
+                    seq: 2,
+                    payload: .event(.requestResolved(requestID: "req-1"))
+                )
+            ]
+        )
+        let result = gate.apply(conflictingBatch)
+        #expect(result == .malformedBatch(.conflictingSequence))
+        #expect(gate.replay.cursor == StreamCursor(epoch: epoch, lastSeq: 1))
+        #expect(gate.isSuspended)
+        #expect(gate.activeApprovalIDs.isEmpty)
+        #expect(gate.presentedApprovals().isEmpty)
+        let blocked = gate.decide(token: tokenA, choice: .allowOnce, now: 1)
+        #expect(blocked == .rejected(.suspended))
+
+        // req-1 was not silently resolved by the dropped resolution entry.
+        #expect(gate.approvals.isClosed(rpcRequestID: "req-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == false)
+
+        let recovered = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 1, openRequests: [request("req-1", title: "A")])
+        )
+        guard case .applied = recovered else {
+            Issue.record("Expected recovery after conflicting sequence")
+            return
+        }
+        #expect(gate.activeApprovals().first?.title == "A")
+        let stale = gate.decide(token: tokenA, choice: .allowOnce, now: 2)
+        #expect(stale == .rejected(.staleDecisionToken))
+        let accepted = decideFresh(&gate, rpcRequestID: "req-1", now: 3)
+        #expect(accepted == .accepted(rpcRequestID: "req-1", choice: .allowOnce))
+    }
+
+    @Test func identicalOpenRequestRedeliveryStaysHarmlessDuplicateAndKeepsTokenValid() {
+        var gate = makeGate()
+        _ = gate.applyGatewayReady(epoch: epoch)
+        let seed = gate.applyRecovery(
+            recovery(
+                epoch: epoch,
+                latestSeq: 1,
+                entries: [requestEntry("e1", seq: 1, epoch: epoch, rpcID: "req-1", title: "A")],
+                openRequests: [request("req-1", title: "A")]
+            )
+        )
+        guard case .applied = seed else {
+            Issue.record("Expected seed recovery")
+            return
+        }
+        guard let tokenA = presentedToken(gate, rpcRequestID: "req-1") else {
+            Issue.record("Expected token A")
+            return
+        }
+        let generationBefore = gate.presentationGeneration
+
+        let duplicateBatch = ReplayBatch(
+            epoch: epoch,
+            latestSeq: 2,
+            entries: [requestEntry("e2", seq: 2, epoch: epoch, rpcID: "req-1", title: "A")]
+        )
+        let result = gate.apply(duplicateBatch)
+        guard case .applied(let applied) = result else {
+            Issue.record("Expected identical redelivery to apply as duplicate")
+            return
+        }
+        #expect(applied.duplicateCount == 1)
+        #expect(applied.openedRequests.isEmpty)
+        #expect(applied.closedRequestIDs.isEmpty)
+        #expect(gate.replay.cursor == StreamCursor(epoch: epoch, lastSeq: 2))
+        #expect(!gate.isSuspended)
+        #expect(gate.presentationGeneration == generationBefore)
+        #expect(gate.activeApprovals().first?.title == "A")
+        let accepted = gate.decide(token: tokenA, choice: .allowOnce, now: 1)
+        #expect(accepted == .accepted(rpcRequestID: "req-1", choice: .allowOnce))
     }
 }

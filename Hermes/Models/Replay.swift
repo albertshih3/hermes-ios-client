@@ -116,6 +116,7 @@ enum RecoveryRejection: Equatable, Sendable {
     case invalidEntries
     case invalidEnvelope
     case invalidSnapshot
+    case historySnapshotConflict
 }
 
 struct ReplayApplied: Equatable, Sendable {
@@ -140,6 +141,8 @@ enum BatchRejection: Equatable, Sendable {
     case invalidEntrySequence
     case entryPastLatestSeq
     case duplicateEntryID
+    case conflictingSequence
+    case conflictingRequest
     case sequenceOverflow
 }
 
@@ -246,10 +249,16 @@ struct ReplayState: Equatable, Sendable {
     private func batchRejection(for batch: ReplayBatch) -> BatchRejection? {
         guard batch.latestSeq >= 0 else { return .negativeLatestSeq }
         var seenEntryIDs: Set<String> = []
+        var seenCurrentEpochSequences: Set<Int> = []
         for entry in batch.entries {
             guard entry.seq > 0 else { return .invalidEntrySequence }
             guard entry.seq <= batch.latestSeq else { return .entryPastLatestSeq }
             guard seenEntryIDs.insert(entry.id).inserted else { return .duplicateEntryID }
+            if entry.epoch == batch.epoch {
+                guard seenCurrentEpochSequences.insert(entry.seq).inserted else {
+                    return .conflictingSequence
+                }
+            }
         }
         return nil
     }
@@ -257,18 +266,25 @@ struct ReplayState: Equatable, Sendable {
     mutating func apply(_ batch: ReplayBatch) -> ReplayResult {
         let before = self
 
-        if let current = epoch {
-            if batch.epoch != current {
-                // Could be an old response or an unprocessed restart; suspend
-                // approvals until the epoch is confirmed.
-                needsReconciliation = true
-                return .staleGeneration(currentEpoch: current, receivedEpoch: batch.epoch)
-            }
-        }
-
         if let rejection = batchRejection(for: batch) {
             restoreAfterInvalidBatch(from: before)
             return .malformedBatch(rejection)
+        }
+
+        if let current = epoch {
+            if batch.epoch != current {
+                // Could be an old response or an unprocessed restart; suspend
+                // approvals until the epoch is confirmed, but remember the
+                // highest sequence observed for the unconfirmed epoch.
+                let observed = max(
+                    recoveryHighWaterByEpoch[batch.epoch] ?? 0,
+                    batch.latestSeq,
+                    batch.entries.map(\.seq).max() ?? 0
+                )
+                recordHighWater(epoch: batch.epoch, seq: observed)
+                needsReconciliation = true
+                return .staleGeneration(currentEpoch: current, receivedEpoch: batch.epoch)
+            }
         }
 
         if epoch != nil, batch.latestSeq < lastSeq {
@@ -405,10 +421,23 @@ struct ReplayState: Equatable, Sendable {
                     rejectedEnvelopeCount += 1
                     continue
                 }
-                result.acceptedEntries.append(entry)
-                if knownRequestIDs.contains(request.id) || resolvedRequestIDs.contains(request.id) {
+                if let existing = openRequests[request.id] {
+                    if existing == request {
+                        result.acceptedEntries.append(entry)
+                        duplicateCount += 1
+                    } else {
+                        // Changed content under an open RPC ID is a conflict:
+                        // fail closed without advancing the cursor or swapping
+                        // in the new payload silently; recovery must cover the
+                        // sequence observed in this batch.
+                        restoreAfterGap(from: before, epoch: batch.epoch, observedHighWater: observedHighWater)
+                        return .malformedBatch(.conflictingRequest)
+                    }
+                } else if knownRequestIDs.contains(request.id) || resolvedRequestIDs.contains(request.id) {
+                    result.acceptedEntries.append(entry)
                     duplicateCount += 1
                 } else {
+                    result.acceptedEntries.append(entry)
                     knownRequestIDs.insert(request.id)
                     openRequests[request.id] = request
                 }
@@ -517,6 +546,39 @@ struct ReplayState: Equatable, Sendable {
                 return .recoveryRejected(.invalidSnapshot)
             }
             snapshotByID[request.id] = request
+        }
+
+        if !sortedEntries.isEmpty {
+            var historyRequests: [String: ServerRequest] = [:]
+            var historyOpenIDs: Set<String> = []
+            for entry in sortedEntries {
+                switch entry.payload {
+                case .serverRequest(let request):
+                    if let existing = historyRequests[request.id], existing != request {
+                        needsReconciliation = true
+                        return .recoveryRejected(.invalidEntries)
+                    }
+                    historyRequests[request.id] = request
+                    historyOpenIDs.insert(request.id)
+                case .event(.requestResolved(let requestID)):
+                    historyOpenIDs.remove(requestID)
+                default:
+                    break
+                }
+            }
+            for (id, snapshotRequest) in snapshotByID {
+                guard let historyRequest = historyRequests[id],
+                      historyRequest == snapshotRequest,
+                      historyOpenIDs.contains(id)
+                else {
+                    needsReconciliation = true
+                    return .recoveryRejected(.historySnapshotConflict)
+                }
+            }
+            for id in historyOpenIDs where snapshotByID[id] == nil {
+                needsReconciliation = true
+                return .recoveryRejected(.historySnapshotConflict)
+            }
         }
 
         let previousOpen = openRequests

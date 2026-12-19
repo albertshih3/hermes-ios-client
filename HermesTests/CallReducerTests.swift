@@ -1149,6 +1149,31 @@ struct CallReducerTests {
         #expect(!adapter.remoteWorkContinues)
     }
 
+    @Test func mockAdapterSecondAnswerTapFailureDoesNotDropRemoteWork() {
+        let invite = makeInvite()
+        let identity = invite.identity
+        var state = CallState()
+        _ = state.reduce(.setAuthenticated(true), now: 0)
+        _ = receive(&state, invite, now: 0)
+        _ = state.reduce(.answer(identity: identity, actionID: "first"), now: 1)
+        let doubleTap = state.reduce(.answer(identity: identity, actionID: "second"), now: 2)
+        #expect(doubleTap == [.failAnswer(identity: identity, actionID: "second")])
+
+        var adapter = MockCallAdapter()
+        adapter.execute(.requestAnswer(identity: identity))
+        adapter.execute(doubleTap)
+        #expect(adapter.remoteWorkContinues)
+        #expect(adapter.failedAnswerActionIDs == ["second"])
+
+        let accepted = state.reduce(.answerAccepted(identity: identity, callID: "call-1"), now: 3)
+        adapter.execute(accepted)
+        #expect(adapter.remoteWorkContinues)
+        #expect(adapter.succeededAnswerActionIDs == ["first"])
+
+        adapter.execute(.endSystemCall(identity: identity))
+        #expect(!adapter.remoteWorkContinues)
+    }
+
     @Test func liveCallsAreNeverAvailable() {
         #expect(CallAvailability.liveCallsAvailable == false)
         #expect(!CallAvailability.unavailableExplanation.isEmpty)

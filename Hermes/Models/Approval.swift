@@ -19,10 +19,12 @@ struct ApprovalOffer: Equatable, Sendable, Identifiable {
     let expiresAt: Int
 }
 
-/// Approval identity is scoped by account scope, connection epoch and RPC
-/// request ID so the same ID in another scope or after reconnect is independent.
+/// Approval identity is scoped by account scope, conversation, connection epoch
+/// and RPC request ID so the same ID in another scope, conversation or epoch is
+/// independent even when one center is shared.
 struct ApprovalKey: Hashable, Sendable {
     let scope: AccountScope
+    let conversationID: String
     let connectionEpoch: String
     let rpcRequestID: String
 }
@@ -72,7 +74,7 @@ struct ApprovalCenter: Equatable, Sendable {
         let channel = ApprovalChannel(scope: scope, conversationID: conversationID)
         suspendedChannels.insert(channel)
         let pendingKeys = active.keys.filter { key in
-            key.scope == scope && active[key]?.conversationID == conversationID
+            key.scope == scope && key.conversationID == conversationID
         }
         for key in pendingKeys {
             active.removeValue(forKey: key)
@@ -96,6 +98,7 @@ struct ApprovalCenter: Equatable, Sendable {
         }
         let key = ApprovalKey(
             scope: offer.scope,
+            conversationID: offer.conversationID,
             connectionEpoch: connectionEpoch,
             rpcRequestID: offer.rpcRequestID
         )
@@ -119,9 +122,15 @@ struct ApprovalCenter: Equatable, Sendable {
     func activeOffer(
         rpcRequestID: String,
         connectionEpoch: String,
-        scope: AccountScope
+        scope: AccountScope,
+        conversationID: String
     ) -> ApprovalOffer? {
-        let key = ApprovalKey(scope: scope, connectionEpoch: connectionEpoch, rpcRequestID: rpcRequestID)
+        let key = ApprovalKey(
+            scope: scope,
+            conversationID: conversationID,
+            connectionEpoch: connectionEpoch,
+            rpcRequestID: rpcRequestID
+        )
         return active[key]
     }
 
@@ -132,6 +141,7 @@ struct ApprovalCenter: Equatable, Sendable {
     ) -> [ApprovalOffer] {
         active.compactMap { key, offer in
             guard key.scope == scope,
+                  key.conversationID == conversationID,
                   key.connectionEpoch == connectionEpoch,
                   offer.conversationID == conversationID
             else { return nil }
@@ -143,22 +153,48 @@ struct ApprovalCenter: Equatable, Sendable {
     func resolution(
         rpcRequestID: String,
         connectionEpoch: String,
-        scope: AccountScope
+        scope: AccountScope,
+        conversationID: String
     ) -> ApprovalChoice? {
-        let key = ApprovalKey(scope: scope, connectionEpoch: connectionEpoch, rpcRequestID: rpcRequestID)
+        let key = ApprovalKey(
+            scope: scope,
+            conversationID: conversationID,
+            connectionEpoch: connectionEpoch,
+            rpcRequestID: rpcRequestID
+        )
         return resolved[key]
     }
 
-    func isClosed(rpcRequestID: String, connectionEpoch: String, scope: AccountScope) -> Bool {
-        let key = ApprovalKey(scope: scope, connectionEpoch: connectionEpoch, rpcRequestID: rpcRequestID)
+    func isClosed(
+        rpcRequestID: String,
+        connectionEpoch: String,
+        scope: AccountScope,
+        conversationID: String
+    ) -> Bool {
+        let key = ApprovalKey(
+            scope: scope,
+            conversationID: conversationID,
+            connectionEpoch: connectionEpoch,
+            rpcRequestID: rpcRequestID
+        )
         return closed.contains(key) || resolved[key] != nil
     }
 
     /// Withdraws an active offer, for example after `request.cancel` or a replay
     /// resolution event. A withdrawn approval can never be answered.
     @discardableResult
-    mutating func withdraw(rpcRequestID: String, connectionEpoch: String, scope: AccountScope) -> Bool {
-        let key = ApprovalKey(scope: scope, connectionEpoch: connectionEpoch, rpcRequestID: rpcRequestID)
+    mutating func withdraw(
+        rpcRequestID: String,
+        connectionEpoch: String,
+        scope: AccountScope,
+        conversationID: String
+    ) -> Bool {
+        let key = ApprovalKey(
+            scope: scope,
+            conversationID: conversationID,
+            connectionEpoch: connectionEpoch,
+            rpcRequestID: rpcRequestID
+        )
         guard active.removeValue(forKey: key) != nil else { return false }
         closed.insert(key)
         return true
@@ -174,7 +210,7 @@ struct ApprovalCenter: Equatable, Sendable {
         let keys = active.keys.filter { key in
             key.connectionEpoch == connectionEpoch
                 && key.scope == scope
-                && active[key]?.conversationID == conversationID
+                && key.conversationID == conversationID
         }
         for key in keys {
             active.removeValue(forKey: key)
@@ -204,7 +240,7 @@ struct ApprovalCenter: Equatable, Sendable {
         }
 
         let channelActiveKeys = active.keys.filter { key in
-            key.scope == scope && active[key]?.conversationID == conversationID
+            key.scope == scope && key.conversationID == conversationID
         }
         for key in channelActiveKeys {
             if key.connectionEpoch != connectionEpoch || expected[key.rpcRequestID] == nil {
@@ -215,6 +251,7 @@ struct ApprovalCenter: Equatable, Sendable {
         for (rpcRequestID, offer) in expected {
             let key = ApprovalKey(
                 scope: scope,
+                conversationID: conversationID,
                 connectionEpoch: connectionEpoch,
                 rpcRequestID: rpcRequestID
             )
@@ -239,11 +276,13 @@ struct ApprovalCenter: Equatable, Sendable {
     mutating func reconcile(
         openRequestIDs: Set<String>,
         connectionEpoch: String,
-        scope: AccountScope
+        scope: AccountScope,
+        conversationID: String
     ) {
         let staleKeys = active.keys.filter {
             $0.connectionEpoch == connectionEpoch
                 && $0.scope == scope
+                && $0.conversationID == conversationID
                 && !openRequestIDs.contains($0.rpcRequestID)
         }
         for key in staleKeys {
@@ -264,7 +303,7 @@ struct ApprovalCenter: Equatable, Sendable {
     /// an authoritative recovery snapshot re-enables it.
     mutating func disconnect(scope: AccountScope, conversationID: String) {
         let keys = active.keys.filter { key in
-            key.scope == scope && active[key]?.conversationID == conversationID
+            key.scope == scope && key.conversationID == conversationID
         }
         for key in keys {
             active.removeValue(forKey: key)
@@ -306,7 +345,12 @@ struct ApprovalCenter: Equatable, Sendable {
         if suspendedChannels.contains(channel) {
             return .rejected(.suspended)
         }
-        let key = ApprovalKey(scope: scope, connectionEpoch: connectionEpoch, rpcRequestID: rpcRequestID)
+        let key = ApprovalKey(
+            scope: scope,
+            conversationID: conversationID,
+            connectionEpoch: connectionEpoch,
+            rpcRequestID: rpcRequestID
+        )
         if resolved[key] != nil || closed.contains(key) {
             return .rejected(.alreadyResolved)
         }
@@ -320,7 +364,16 @@ struct ApprovalCenter: Equatable, Sendable {
             }
             if active.keys.contains(where: {
                 $0.rpcRequestID == rpcRequestID
+                    && $0.connectionEpoch == connectionEpoch
                     && $0.scope == scope
+                    && $0.conversationID != conversationID
+            }) {
+                return .rejected(.wrongConversation)
+            }
+            if active.keys.contains(where: {
+                $0.rpcRequestID == rpcRequestID
+                    && $0.scope == scope
+                    && $0.conversationID == conversationID
                     && $0.connectionEpoch != connectionEpoch
             }) {
                 return .rejected(.wrongEpoch)

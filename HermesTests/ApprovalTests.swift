@@ -40,7 +40,7 @@ struct ApprovalTests {
         var center = ApprovalCenter()
         let offered = center.offer(offer(), connectionEpoch: epoch)
         #expect(offered)
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) != nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") != nil)
 
         let decision = center.decide(
             rpcRequestID: "rpc-1",
@@ -51,8 +51,8 @@ struct ApprovalTests {
             now: 10
         )
         #expect(decision == .accepted(rpcRequestID: "rpc-1", choice: .allowOnce))
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == nil)
-        #expect(center.resolution(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == .allowOnce)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
+        #expect(center.resolution(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == .allowOnce)
 
         let secondTap = center.decide(
             rpcRequestID: "rpc-1",
@@ -77,7 +77,7 @@ struct ApprovalTests {
             now: 10
         )
         #expect(decision == .accepted(rpcRequestID: "rpc-1", choice: .deny))
-        #expect(center.resolution(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == .deny)
+        #expect(center.resolution(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == .deny)
     }
 
     @Test func choiceNotOfferedIsRejectedAndOfferStaysActive() {
@@ -92,8 +92,8 @@ struct ApprovalTests {
             now: 10
         )
         #expect(decision == .rejected(.choiceNotOffered))
-        #expect(center.activeOffer(rpcRequestID: "rpc-deny", connectionEpoch: epoch, scope: scope) != nil)
-        #expect(center.resolution(rpcRequestID: "rpc-deny", connectionEpoch: epoch, scope: scope) == nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-deny", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") != nil)
+        #expect(center.resolution(rpcRequestID: "rpc-deny", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
     }
 
     @Test func wrongScopeConversationAndEpochAreRejected() {
@@ -129,7 +129,7 @@ struct ApprovalTests {
             now: 10
         )
         #expect(wrongEpoch == .rejected(.wrongEpoch))
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) != nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") != nil)
         #expect(center.activeOffers(for: scope, conversationID: "conv-1", connectionEpoch: epoch).count == 1)
         #expect(center.activeOffers(for: scope, conversationID: "conv-other", connectionEpoch: epoch).isEmpty)
     }
@@ -148,8 +148,8 @@ struct ApprovalTests {
             now: 50
         )
         #expect(expiredDecision == .rejected(.expired))
-        #expect(center.isClosed(rpcRequestID: "rpc-early", connectionEpoch: epoch, scope: scope))
-        #expect(center.activeOffer(rpcRequestID: "rpc-early", connectionEpoch: epoch, scope: scope) == nil)
+        #expect(center.isClosed(rpcRequestID: "rpc-early", connectionEpoch: epoch, scope: scope, conversationID: "conv-1"))
+        #expect(center.activeOffer(rpcRequestID: "rpc-early", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
 
         let repeated = center.decide(
             rpcRequestID: "rpc-early",
@@ -164,8 +164,8 @@ struct ApprovalTests {
         _ = center.offer(offer(rpcRequestID: "rpc-expiring", expiresAt: 60), connectionEpoch: epoch)
         let expiredIDs = center.expire(now: 60)
         #expect(expiredIDs == ["rpc-expiring"])
-        #expect(center.activeOffer(rpcRequestID: "rpc-expiring", connectionEpoch: epoch, scope: scope) == nil)
-        #expect(center.activeOffer(rpcRequestID: "rpc-late", connectionEpoch: epoch, scope: scope) != nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-expiring", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-late", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") != nil)
     }
 
     @Test func unknownApprovalCannotBeAuthorized() {
@@ -193,8 +193,8 @@ struct ApprovalTests {
         let outgoing = chat.beginSend(clientMessageID: "m1", now: .distantPast)
         #expect(outgoing?.text == "yes allow once forever")
 
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) != nil)
-        #expect(center.resolution(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") != nil)
+        #expect(center.resolution(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
         let decision = center.decide(
             rpcRequestID: "rpc-1",
             choice: .allowOnce,
@@ -220,16 +220,16 @@ struct ApprovalTests {
         )
         let duplicateOffer = center.offer(offer(), connectionEpoch: epoch)
         #expect(!duplicateOffer)
-        #expect(center.resolution(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == .allowOnce)
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == nil)
+        #expect(center.resolution(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == .allowOnce)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
     }
 
     @Test func withdrawRejectsAllowOnce() {
         var center = ApprovalCenter()
         _ = center.offer(offer(), connectionEpoch: epoch)
-        let withdrawn = center.withdraw(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope)
+        let withdrawn = center.withdraw(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1")
         #expect(withdrawn)
-        let secondWithdraw = center.withdraw(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope)
+        let secondWithdraw = center.withdraw(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1")
         #expect(!secondWithdraw)
         let decision = center.decide(
             rpcRequestID: "rpc-1",
@@ -261,8 +261,8 @@ struct ApprovalTests {
         _ = epochCenter.offer(offer(rpcRequestID: "rpc-old"), connectionEpoch: "epoch-old")
         _ = epochCenter.offer(offer(rpcRequestID: "rpc-new"), connectionEpoch: "epoch-new")
         epochCenter.disconnect(connectionEpoch: "epoch-old")
-        #expect(epochCenter.activeOffer(rpcRequestID: "rpc-old", connectionEpoch: "epoch-old", scope: scope) == nil)
-        #expect(epochCenter.activeOffer(rpcRequestID: "rpc-new", connectionEpoch: "epoch-new", scope: scope) != nil)
+        #expect(epochCenter.activeOffer(rpcRequestID: "rpc-old", connectionEpoch: "epoch-old", scope: scope, conversationID: "conv-1") == nil)
+        #expect(epochCenter.activeOffer(rpcRequestID: "rpc-new", connectionEpoch: "epoch-new", scope: scope, conversationID: "conv-1") != nil)
     }
 
     @Test func reconcileSnapshotWithoutOfferRejectsAllowOnce() {
@@ -271,7 +271,7 @@ struct ApprovalTests {
         _ = center.offer(offer(rpcRequestID: "rpc-2", id: "approval-2"), connectionEpoch: epoch)
 
         // Authoritative refresh keeps rpc-1 and drops rpc-2.
-        center.reconcile(openRequestIDs: ["rpc-1"], connectionEpoch: epoch, scope: scope)
+        center.reconcile(openRequestIDs: ["rpc-1"], connectionEpoch: epoch, scope: scope, conversationID: "conv-1")
 
         let missingDecision = center.decide(
             rpcRequestID: "rpc-2",
@@ -282,7 +282,7 @@ struct ApprovalTests {
             now: 5
         )
         #expect(missingDecision == .rejected(.alreadyResolved))
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) != nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") != nil)
 
         let keptDecision = center.decide(
             rpcRequestID: "rpc-1",
@@ -297,18 +297,18 @@ struct ApprovalTests {
 
     @Test func reconcileOnlyAffectsMatchingScopeAndEpoch() {
         var center = ApprovalCenter()
-        _ = center.offer(offer(rpcRequestID: "rpc-1", scope: scope), connectionEpoch: epoch)
-        _ = center.offer(offer(rpcRequestID: "rpc-1", scope: otherScope), connectionEpoch: epoch)
-        center.reconcile(openRequestIDs: [], connectionEpoch: epoch, scope: scope)
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == nil)
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: otherScope) != nil)
+        _ = center.offer(offer(rpcRequestID: "rpc-1", scope: scope, conversationID: "conv-1"), connectionEpoch: epoch)
+        _ = center.offer(offer(rpcRequestID: "rpc-1", scope: otherScope, conversationID: "conv-1"), connectionEpoch: epoch)
+        center.reconcile(openRequestIDs: [], connectionEpoch: epoch, scope: scope, conversationID: "conv-1")
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: otherScope, conversationID: "conv-1") != nil)
     }
 
     @Test func sameRPCIDStaysIndependentAcrossScopesAndEpochs() {
         var center = ApprovalCenter()
-        let offeredA = center.offer(offer(rpcRequestID: "rpc-1", scope: scope), connectionEpoch: epoch)
+        let offeredA = center.offer(offer(rpcRequestID: "rpc-1", scope: scope, conversationID: "conv-1"), connectionEpoch: epoch)
         #expect(offeredA)
-        let offeredB = center.offer(offer(rpcRequestID: "rpc-1", scope: otherScope), connectionEpoch: epoch)
+        let offeredB = center.offer(offer(rpcRequestID: "rpc-1", scope: otherScope, conversationID: "conv-1"), connectionEpoch: epoch)
         #expect(offeredB)
         #expect(center.activeOffers(for: scope, conversationID: "conv-1", connectionEpoch: epoch).count == 1)
         #expect(center.activeOffers(for: otherScope, conversationID: "conv-1", connectionEpoch: epoch).count == 1)
@@ -322,7 +322,7 @@ struct ApprovalTests {
             now: 1
         )
         #expect(decisionA == .accepted(rpcRequestID: "rpc-1", choice: .allowOnce))
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: otherScope) != nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: otherScope, conversationID: "conv-1") != nil)
 
         let decisionB = center.decide(
             rpcRequestID: "rpc-1",
@@ -335,9 +335,9 @@ struct ApprovalTests {
         #expect(decisionB == .accepted(rpcRequestID: "rpc-1", choice: .deny))
 
         // After a server restart/new epoch the same RPC ID can be offered again.
-        let restarted = center.offer(offer(rpcRequestID: "rpc-1", scope: scope), connectionEpoch: "epoch-2")
+        let restarted = center.offer(offer(rpcRequestID: "rpc-1", scope: scope, conversationID: "conv-1"), connectionEpoch: "epoch-2")
         #expect(restarted)
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: "epoch-2", scope: scope) != nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: "epoch-2", scope: scope, conversationID: "conv-1") != nil)
     }
 
     @Test func suspendInvalidatesPendingOffersAndRejectsDecisions() {
@@ -345,7 +345,7 @@ struct ApprovalTests {
         _ = center.offer(offer(rpcRequestID: "rpc-1"), connectionEpoch: epoch)
         center.suspend(scope: scope, conversationID: "conv-1")
         #expect(center.isSuspended(scope: scope, conversationID: "conv-1"))
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
 
         // Offers received while suspended are not actionable.
         let suspendedOffer = center.offer(offer(rpcRequestID: "rpc-2"), connectionEpoch: epoch)
@@ -369,7 +369,7 @@ struct ApprovalTests {
             conversationID: "conv-1"
         )
         #expect(!center.isSuspended(scope: scope, conversationID: "conv-1"))
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) != nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") != nil)
         let accepted = center.decide(
             rpcRequestID: "rpc-1",
             choice: .allowOnce,
@@ -392,7 +392,7 @@ struct ApprovalTests {
             conversationID: "conv-1"
         )
         #expect(!center.isSuspended(scope: scope, conversationID: "conv-1"))
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == nil)
         let decision = center.decide(
             rpcRequestID: "rpc-1",
             choice: .allowOnce,
@@ -415,9 +415,9 @@ struct ApprovalTests {
             scope: scope,
             conversationID: "conv-1"
         )
-        #expect(center.isClosed(rpcRequestID: "rpc-1", connectionEpoch: "epoch-1", scope: scope))
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: "epoch-1", scope: scope) == nil)
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: "epoch-2", scope: scope)?.id == "new")
+        #expect(center.isClosed(rpcRequestID: "rpc-1", connectionEpoch: "epoch-1", scope: scope, conversationID: "conv-1"))
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: "epoch-1", scope: scope, conversationID: "conv-1") == nil)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: "epoch-2", scope: scope, conversationID: "conv-1")?.id == "new")
 
         let oldDecision = center.decide(
             rpcRequestID: "rpc-1",
@@ -448,7 +448,7 @@ struct ApprovalTests {
         // Identical duplicate is idempotent and keeps the same offer.
         let identicalDuplicate = center.offer(original, connectionEpoch: epoch)
         #expect(!identicalDuplicate)
-        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope) == original)
+        #expect(center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == original)
 
         // Same scope/epoch/RPC key with changed business ID/content must not
         // silently retain the previous actionable offer.
@@ -464,7 +464,7 @@ struct ApprovalTests {
         )
         let replaced = center.offer(changed, connectionEpoch: epoch)
         #expect(replaced)
-        let active = center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope)
+        let active = center.activeOffer(rpcRequestID: "rpc-1", connectionEpoch: epoch, scope: scope, conversationID: "conv-1")
         #expect(active == changed)
         #expect(active?.id == "business-B")
         #expect(active != original)
@@ -478,5 +478,125 @@ struct ApprovalTests {
             now: 10
         )
         #expect(decision == .accepted(rpcRequestID: "rpc-1", choice: .allowOnce))
+    }
+
+    @Test func sameRPCIDInDifferentConversationsIsIndependentInSharedCenter() {
+        var center = ApprovalCenter()
+        let conversationOne = offer(
+            rpcRequestID: "rpc-1",
+            id: "business-conv1",
+            conversationID: "conv-1"
+        )
+        let conversationTwo = ApprovalOffer(
+            id: "business-conv2",
+            rpcRequestID: "rpc-1",
+            scope: scope,
+            conversationID: "conv-2",
+            title: "Conversation two approval",
+            detail: "Second conversation",
+            choices: [.allowOnce, .deny],
+            expiresAt: 100
+        )
+        let conversationTwoChanged = ApprovalOffer(
+            id: "business-conv2b",
+            rpcRequestID: "rpc-1",
+            scope: scope,
+            conversationID: "conv-2",
+            title: "Conversation two changed",
+            detail: "Changed content",
+            choices: [.allowOnce, .deny],
+            expiresAt: 100
+        )
+        let offeredOne = center.offer(conversationOne, connectionEpoch: epoch)
+        #expect(offeredOne)
+        let offeredTwo = center.offer(conversationTwo, connectionEpoch: epoch)
+        #expect(offeredTwo)
+        #expect(
+            center.activeOffer(
+                rpcRequestID: "rpc-1",
+                connectionEpoch: epoch,
+                scope: scope,
+                conversationID: "conv-1"
+            ) == conversationOne
+        )
+        #expect(
+            center.activeOffer(
+                rpcRequestID: "rpc-1",
+                connectionEpoch: epoch,
+                scope: scope,
+                conversationID: "conv-2"
+            ) == conversationTwo
+        )
+
+        // Changing the offer in conversation two must not replace conversation one.
+        let replacedTwo = center.offer(conversationTwoChanged, connectionEpoch: epoch)
+        #expect(replacedTwo)
+        #expect(
+            center.activeOffer(
+                rpcRequestID: "rpc-1",
+                connectionEpoch: epoch,
+                scope: scope,
+                conversationID: "conv-1"
+            ) == conversationOne
+        )
+        #expect(
+            center.activeOffer(
+                rpcRequestID: "rpc-1",
+                connectionEpoch: epoch,
+                scope: scope,
+                conversationID: "conv-2"
+            ) == conversationTwoChanged
+        )
+
+        // Withdrawing in conversation two does not withdraw conversation one.
+        let withdrawnTwo = center.withdraw(
+            rpcRequestID: "rpc-1",
+            connectionEpoch: epoch,
+            scope: scope,
+            conversationID: "conv-2"
+        )
+        #expect(withdrawnTwo)
+        #expect(
+            center.activeOffer(
+                rpcRequestID: "rpc-1",
+                connectionEpoch: epoch,
+                scope: scope,
+                conversationID: "conv-1"
+            ) == conversationOne
+        )
+        #expect(
+            center.activeOffer(
+                rpcRequestID: "rpc-1",
+                connectionEpoch: epoch,
+                scope: scope,
+                conversationID: "conv-2"
+            ) == nil
+        )
+
+        let decisionOne = center.decide(
+            rpcRequestID: "rpc-1",
+            choice: .allowOnce,
+            connectionEpoch: epoch,
+            scope: scope,
+            conversationID: "conv-1",
+            now: 5
+        )
+        #expect(decisionOne == .accepted(rpcRequestID: "rpc-1", choice: .allowOnce))
+        #expect(
+            center.resolution(
+                rpcRequestID: "rpc-1",
+                connectionEpoch: epoch,
+                scope: scope,
+                conversationID: "conv-1"
+            ) == .allowOnce
+        )
+        #expect(
+            center.resolution(
+                rpcRequestID: "rpc-1",
+                connectionEpoch: epoch,
+                scope: scope,
+                conversationID: "conv-2"
+            ) == nil
+        )
     }
 }

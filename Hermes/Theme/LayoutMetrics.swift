@@ -12,7 +12,7 @@ enum ChatLayoutMetrics {
     static let drawerRowHeight: CGFloat = 52
     static let expandedHeaderHeight: CGFloat = 164
     static let compactHeaderHeight: CGFloat = 62
-    static let headerCollapseThreshold: CGFloat = 44
+    static let headerCollapseThreshold: CGFloat = 0
     static let autoScrollNearBottomThreshold: CGFloat = 72
 
     static func sideMargin(for width: CGFloat) -> CGFloat {
@@ -31,10 +31,11 @@ enum ChatLayoutMetrics {
 
     static func shouldCollapseHeader(
         contentOffsetY: CGFloat,
-        isAccessibilitySize: Bool = false
+        isAccessibilitySize _: Bool = false
     ) -> Bool {
-        let threshold: CGFloat = isAccessibilitySize ? 0 : headerCollapseThreshold
-        return contentOffsetY > threshold
+        // Collapse as soon as content moves under the clear expanded header at
+        // every text size; the compact header backdrop is opaque.
+        contentOffsetY > headerCollapseThreshold
     }
 
     /// Auto-scroll only for the reader's own send or when already near bottom;

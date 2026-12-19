@@ -94,7 +94,9 @@ struct ThemeAndMetricsTests {
 
     @Test func headerCollapseAndAutoScrollRulesPreserveReadingPosition() {
         #expect(!ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 0))
-        #expect(!ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 44))
+        #expect(ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 0.5))
+        #expect(ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 1))
+        #expect(ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 44))
         #expect(ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 45))
 
         #expect(ChatLayoutMetrics.shouldAutoScroll(distanceFromBottom: 500, sentByUser: true))
@@ -134,7 +136,7 @@ struct ThemeAndMetricsTests {
         #expect(!ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 0, isAccessibilitySize: true))
         #expect(ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 1, isAccessibilitySize: true))
         #expect(ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 45, isAccessibilitySize: true))
-        #expect(!ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 10, isAccessibilitySize: false))
+        #expect(ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 10, isAccessibilitySize: false))
         #expect(ChatLayoutMetrics.shouldCollapseHeader(contentOffsetY: 45, isAccessibilitySize: false))
     }
 }

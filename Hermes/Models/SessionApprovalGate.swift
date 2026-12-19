@@ -86,7 +86,8 @@ struct SessionApprovalGate: Equatable, Sendable {
         guard let active = approvals.activeOffer(
             rpcRequestID: offer.rpcRequestID,
             connectionEpoch: epoch,
-            scope: session.scope
+            scope: session.scope,
+            conversationID: session.conversationID
         ), active == offer else { return nil }
         return ApprovalDecisionToken(
             session: session,
@@ -143,7 +144,8 @@ struct SessionApprovalGate: Equatable, Sendable {
                     if approvals.withdraw(
                         rpcRequestID: closedID,
                         connectionEpoch: epoch,
-                        scope: session.scope
+                        scope: session.scope,
+                        conversationID: session.conversationID
                     ) {
                         presentationChanged = true
                     }
@@ -226,7 +228,8 @@ struct SessionApprovalGate: Equatable, Sendable {
         if let active = approvals.activeOffer(
             rpcRequestID: token.rpcRequestID,
             connectionEpoch: token.epoch,
-            scope: session.scope
+            scope: session.scope,
+            conversationID: session.conversationID
         ) {
             guard active == token.offer else {
                 return .rejected(.staleDecisionToken)

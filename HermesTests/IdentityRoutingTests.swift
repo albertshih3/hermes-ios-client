@@ -289,14 +289,33 @@ struct IdentityRoutingTests {
         #expect(store.messages(in: keyB).map(\.id) == ["b1"])
     }
 
-    @Test func defaultTicketFromBeforeLogoutIsCancelled() {
+    @Test func defaultTicketUsesLogoutGenerationAndRecoversAfterLogin() {
         var router = LiveSessionRouter()
-        let ticket = router.beginDefaultResolution(for: scopeA)
+        let beforeLogout = router.beginDefaultResolution(for: scopeA)
         router.purge(accountID: "account-a")
         #expect(
-            router.resolveDefault(ticket, defaultConversationID: "conv-default")
+            router.resolveDefault(beforeLogout, defaultConversationID: "conv-default")
                 == .cancelled
         )
+
+        // A new ticket after logging back in resolves normally.
+        let afterLogin = router.beginDefaultResolution(for: scopeA)
+        #expect(
+            router.resolveDefault(afterLogin, defaultConversationID: "conv-default")
+                == .resolved(SessionKey(scope: scopeA, conversationID: "conv-default"))
+        )
+        // A second logout cancels that ticket while a later ticket resolves again.
+        router.purge(accountID: "account-a")
+        #expect(
+            router.resolveDefault(afterLogin, defaultConversationID: "conv-default")
+                == .cancelled
+        )
+        let afterSecondLogin = router.beginDefaultResolution(for: scopeA)
+        #expect(
+            router.resolveDefault(afterSecondLogin, defaultConversationID: "conv-default")
+                == .resolved(SessionKey(scope: scopeA, conversationID: "conv-default"))
+        )
+
         // Another account's ticket is unaffected.
         let ticketB = router.beginDefaultResolution(for: scopeB)
         #expect(
