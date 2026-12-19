@@ -1,0 +1,14 @@
+#!/bin/sh
+# Block direct commits on main/master. Feature branches only.
+set -eu
+
+branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+case "$branch" in
+  main|master)
+    echo "pre-commit: direct commits to '$branch' are blocked." >&2
+    echo "pre-commit: create a feature branch and commit there." >&2
+    exit 1
+    ;;
+esac
+
+exit 0
