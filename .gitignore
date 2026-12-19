@@ -1,0 +1,53 @@
+# Xcode build products and test output
+DerivedData/
+build/
+*.xcresult
+*.xcarchive
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.hmap
+*.o
+*.swiftmodule
+Index.noindex/
+
+# Xcode user state
+xcuserdata/
+**/xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+project.xcworkspace/xcuserdata/
+
+# Swift Package Manager local state
+.build/
+.swiftpm/
+.swiftpm/xcode/xcuserdata/
+
+# Local captures and visual checks (never committed)
+captures/
+screenshots/
+*.png
+*.jpg
+*.jpeg
+*.heic
+*.mov
+
+# Private/local data and credentials (never committed)
+private/
+fixtures-private/
+LocalNotes/
+.env
+.env.*
+Secrets.xcconfig
+*.xcconfig.local
+*.p12
+*.cer
+*.key
+*.mobileprovision
+*.provisionprofile
+*.entitlements.local
+
+# Logs and OS noise
+*.log
+.DS_Store
+**/.DS_Store
