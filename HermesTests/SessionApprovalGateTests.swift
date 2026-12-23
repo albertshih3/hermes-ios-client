@@ -963,6 +963,113 @@ struct SessionApprovalGateTests {
         #expect(accepted == .accepted(rpcRequestID: "req-1", choice: .allowOnce))
     }
 
+    @Test func rejectedDuplicateSequenceRecoveryAtOneThenResolutionAtTwoClosesFreshToken() {
+        var gate = makeGate()
+        _ = gate.applyGatewayReady(epoch: epoch)
+        let seed = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 1, openRequests: [request("req-1")])
+        )
+        guard case .applied = seed else {
+            Issue.record("Expected seed recovery")
+            return
+        }
+        let cursorBefore = gate.replay.cursor
+
+        // Structurally malformed duplicate-sequence batch at declared latest 2.
+        let malformed = ReplayBatch(
+            epoch: epoch,
+            latestSeq: 2,
+            entries: [
+                requestEntry("e1", seq: 1, epoch: epoch, rpcID: "req-1"),
+                StreamEntry(
+                    id: "e2",
+                    epoch: epoch,
+                    seq: 1,
+                    payload: .event(.agentActivity("duplicate seq"))
+                )
+            ]
+        )
+        #expect(gate.apply(malformed) == .malformedBatch(.conflictingSequence))
+        #expect(gate.replay.cursor == cursorBefore)
+        #expect(gate.isSuspended)
+        #expect(gate.presentedApprovals().isEmpty)
+        // F1: a structurally malformed batch is not evidence of coverage, so
+        // it does not raise the high-water mark.
+        #expect(gate.replay.recoveryHighWaterByEpoch[epoch] == 1)
+
+        // Recovery at 1 still covers because the malformed batch did not raise high-water.
+        let recovered = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 1, openRequests: [request("req-1")])
+        )
+        guard case .applied = recovered else {
+            Issue.record("Expected recovery at 1 after malformed duplicate sequence")
+            return
+        }
+        guard let freshToken = presentedToken(gate, rpcRequestID: "req-1") else {
+            Issue.record("Expected freshly presented token")
+            return
+        }
+
+        // A valid resolution at 2 closes the offer and invalidates the fresh token.
+        let resolution = gate.apply(
+            ReplayBatch(
+                epoch: epoch,
+                latestSeq: 2,
+                entries: [
+                    StreamEntry(
+                        id: "e2",
+                        epoch: epoch,
+                        seq: 2,
+                        payload: .event(.requestResolved(requestID: "req-1"))
+                    )
+                ]
+            )
+        )
+        guard case .applied = resolution else {
+            Issue.record("Expected valid resolution at 2")
+            return
+        }
+        #expect(gate.activeApprovalIDs.isEmpty)
+        #expect(gate.presentedApprovals().isEmpty)
+        let rejected = gate.decide(token: freshToken, choice: .allowOnce, now: 1)
+        #expect(rejected == .rejected(.staleDecisionToken))
+    }
+
+    @Test func sameEpochRecoveryWithResolvedSnapshotRejectsAndKeepsOfferClosed() {
+        var gate = makeGate()
+        _ = gate.applyGatewayReady(epoch: epoch)
+        let seed = gate.applyRecovery(
+            AuthoritativeRecovery(
+                session: session,
+                epoch: epoch,
+                latestSeq: 2,
+                entries: [
+                    requestEntry("e1", seq: 1, epoch: epoch, rpcID: "req-1"),
+                    StreamEntry(
+                        id: "e2",
+                        epoch: epoch,
+                        seq: 2,
+                        payload: .event(.requestResolved(requestID: "req-1"))
+                    )
+                ],
+                openRequests: []
+            )
+        )
+        guard case .applied = seed else {
+            Issue.record("Expected seed recovery")
+            return
+        }
+        #expect(gate.activeApprovalIDs.isEmpty)
+
+        let resurrect = gate.applyRecovery(
+            recovery(epoch: epoch, latestSeq: 2, openRequests: [request("req-1")])
+        )
+        #expect(resurrect == .recoveryRejected(.invalidSnapshot))
+        #expect(gate.isSuspended)
+        #expect(gate.activeApprovalIDs.isEmpty)
+        #expect(gate.presentedApprovals().isEmpty)
+    }
+
     @Test func identicalOpenRequestRedeliveryStaysHarmlessDuplicateAndKeepsTokenValid() {
         var gate = makeGate()
         _ = gate.applyGatewayReady(epoch: epoch)

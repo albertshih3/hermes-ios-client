@@ -1,8 +1,8 @@
 #!/bin/bash
 # CI entry point: select a compatible iPhone simulator dynamically, run the
-# real tests, build unsigned Release for simulator, and prove fixture code is
-# excluded from Release. DerivedData and result bundles stay outside the repo,
-# in a fresh isolated directory per run.
+# real tests, build unsigned Release for simulator, and prove fixture code and
+# networking are excluded from Release. DerivedData and result bundles stay
+# outside the repo, in a fresh isolated directory per run.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -50,5 +50,6 @@ xcodebuild build \
 
 RELEASE_APP="$WORK_ROOT/release-dd/Build/Products/Release-iphonesimulator/Hermes.app"
 scripts/check-release-fixtures.sh "$RELEASE_APP"
+scripts/check-release-no-network.sh "$RELEASE_APP"
 
 echo "CI complete for ${SIM_NAME} (${UDID})"

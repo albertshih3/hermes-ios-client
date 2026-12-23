@@ -1093,6 +1093,9 @@ struct ReplayTests {
             #expect(replay.cursor == cursorBefore)
             #expect(replay.needsReconciliation)
             #expect(!replay.openRequestsActionable)
+            // A structurally malformed batch is not evidence of coverage, so it
+            // does not raise the high-water mark.
+            #expect(replay.recoveryHighWaterByEpoch[epoch] == 1)
         }
 
         // Int.max with tiny input: no overflow, no cursor corruption.
@@ -1287,5 +1290,71 @@ struct ReplayTests {
         #expect(applied.messages.map(\.id) == ["msg-1", "msg-2"])
         #expect(valid.cursor == StreamCursor(epoch: epoch, lastSeq: 2))
         #expect(!valid.needsReconciliation)
+    }
+
+    @Test func recoveryHistoryReopeningResolvedIDIsRejected() {
+        var replay = makeReplay()
+        _ = replay.applyGatewayReady(epoch: epoch)
+        let recovery = AuthoritativeRecovery(
+            session: session,
+            epoch: epoch,
+            latestSeq: 3,
+            entries: [
+                requestEntry(id: "e1", seq: 1, requestID: "req-1"),
+                eventEntry(id: "e2", seq: 2, event: .requestResolved(requestID: "req-1")),
+                requestEntry(id: "e3", seq: 3, requestID: "req-1")
+            ],
+            openRequests: [request("req-1")]
+        )
+        let result = replay.applyRecovery(recovery)
+        #expect(result == .recoveryRejected(.invalidEntries))
+        #expect(replay.needsReconciliation)
+    }
+
+    @Test func sameEpochRecoveryPreservesResolvedIDsAndRejectsResolvedSnapshot() {
+        var replay = makeReplay()
+        _ = replay.applyGatewayReady(epoch: epoch)
+        let seed = AuthoritativeRecovery(
+            session: session,
+            epoch: epoch,
+            latestSeq: 2,
+            entries: [
+                requestEntry(id: "e1", seq: 1, requestID: "req-1"),
+                eventEntry(id: "e2", seq: 2, event: .requestResolved(requestID: "req-1"))
+            ],
+            openRequests: []
+        )
+        guard case .applied = replay.applyRecovery(seed) else {
+            Issue.record("Expected seed recovery")
+            return
+        }
+
+        // A same-epoch recovery without the resolved request applies and keeps
+        // the resolution remembered.
+        let clean = AuthoritativeRecovery(
+            session: session,
+            epoch: epoch,
+            latestSeq: 2,
+            entries: [],
+            openRequests: []
+        )
+        guard case .applied = replay.applyRecovery(clean) else {
+            Issue.record("Expected clean same-epoch recovery")
+            return
+        }
+
+        // Listing the resolved id in the snapshot is rejected instead of reopening it.
+        let resurrect = AuthoritativeRecovery(
+            session: session,
+            epoch: epoch,
+            latestSeq: 2,
+            entries: [],
+            openRequests: [request("req-1")]
+        )
+        let result = replay.applyRecovery(resurrect)
+        #expect(result == .recoveryRejected(.invalidSnapshot))
+        #expect(replay.needsReconciliation)
+        #expect(replay.openRequests["req-1"] == nil)
+        #expect(!replay.openRequestsActionable)
     }
 }
