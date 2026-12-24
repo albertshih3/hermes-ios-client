@@ -18,7 +18,8 @@ struct GatewayConversationTests {
         latestSeq: Int = 1,
         epoch: String = "epoch-a",
         maximumOpenRequests: Int = 1024,
-        maximumResolvedRequests: Int = 65_536
+        maximumResolvedRequests: Int = 65_536,
+        sessionAuthority: String? = nil
     ) -> (GatewayConversation, SocketID, RecordingGatewayTransport) {
         var conversation = GatewayConversation(
             session: session,
@@ -28,7 +29,8 @@ struct GatewayConversationTests {
         )
         let transport = RecordingGatewayTransport()
         let socket = conversation.openSocket()
-        let ready = "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"gateway.ready\",\"payload\":{\"replay_epoch\":\"\(epoch)\"}}}"
+        let authority = sessionAuthority.map { ",\"session_authority\":\($0)" } ?? ""
+        let ready = "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"gateway.ready\",\"payload\":{\"replay_epoch\":\"\(epoch)\"\(authority)}}}"
         _ = transport.deliver(ready, to: &conversation, on: socket)
         let baseline = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"events\":[],\"latest_seq\":\(latestSeq),\"truncated\":false,\"count\":0,\"epoch\":\"\(epoch)\",\"open_requests\":[]}}"
         let baselineEffects = transport.deliver(baseline, to: &conversation, on: socket)
@@ -41,6 +43,18 @@ struct GatewayConversationTests {
         let covering = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"events\":[],\"latest_seq\":\(latestSeq),\"truncated\":false,\"count\":0,\"epoch\":\"\(epoch)\",\"open_requests\":\(openRequests)}}"
         _ = transport.deliver(covering, to: &conversation, on: socket)
         return (conversation, socket, transport)
+    }
+
+    @Test func readySessionAuthorityDoesNotChangeConversationFlow() {
+        let expected = [
+            #"{"jsonrpc":"2.0","id":1,"method":"session.events.since","params":{"session_id":"live-1","last_seen":0}}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"session.events.since","params":{"session_id":"live-1","last_seen":1}}"#
+        ]
+        for authority in [nil, "null", "false", "true"] {
+            let (conversation, _, transport) = liveConversation(openRequests: "[]", sessionAuthority: authority)
+            #expect(conversation.status == .live)
+            #expect(transport.recorded == expected)
+        }
     }
 
     @Test func approvalChoicesAreExactIntersectionWithOnceAndDenyOnly() {

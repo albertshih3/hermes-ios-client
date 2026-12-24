@@ -233,7 +233,7 @@ enum GatewayResponse: Equatable, Sendable {
 }
 
 enum GatewayFrame: Equatable, Sendable {
-    case ready(replayEpoch: String)
+    case ready(replayEpoch: String, sessionAuthority: Bool)
     case ignored
     case sessionEvent(GatewaySessionEvent)
     case serverRequest(GatewayServerRequest)
@@ -335,7 +335,16 @@ enum GatewayFrameCodec {
                 }
             }
             guard params["seq"] == nil else { throw GatewayFrameRejection.invalidEvent }
-            return .ready(replayEpoch: replayEpoch)
+            let authority: Bool
+            switch payload["session_authority"] {
+            case nil, .some(.null):
+                authority = false
+            case .some(.bool(let flag)):
+                authority = flag
+            default:
+                throw GatewayFrameRejection.invalidEvent
+            }
+            return .ready(replayEpoch: replayEpoch, sessionAuthority: authority)
         }
 
         guard let sessionIDValue = params["session_id"] else {
@@ -383,6 +392,29 @@ enum GatewayFrameCodec {
     static func encodeSessionEventsSince(id: Int, sessionID: String, lastSeen: Int) -> String {
         let quotedSession = GatewayJSON.encodeJSONString(sessionID)
         return "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"method\":\"session.events.since\",\"params\":{\"session_id\":\(quotedSession),\"last_seen\":\(lastSeen)}}"
+    }
+
+    static func encodeSessionList(id: Int, profile: String, title: String) -> String {
+        let quotedProfile = GatewayJSON.encodeJSONString(profile)
+        let quotedTitle = GatewayJSON.encodeJSONString(title)
+        return "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"method\":\"session.list\",\"params\":{\"profile\":\(quotedProfile),\"title\":\(quotedTitle),\"limit\":200,\"include_hidden\":true}}"
+    }
+
+    static func encodeSessionCreate(id: Int, profile: String) -> String {
+        let quotedProfile = GatewayJSON.encodeJSONString(profile)
+        return "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"method\":\"session.create\",\"params\":{\"profile\":\(quotedProfile),\"hidden\":true,\"follow_profile_config\":true}}"
+    }
+
+    static func encodeTitledSessionCreate(id: Int, profile: String, title: String) -> String {
+        let quotedProfile = GatewayJSON.encodeJSONString(profile)
+        let quotedTitle = GatewayJSON.encodeJSONString(title)
+        return "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"method\":\"session.create\",\"params\":{\"profile\":\(quotedProfile),\"title\":\(quotedTitle),\"source\":\"gui\",\"hidden\":true,\"follow_profile_config\":true}}"
+    }
+
+    static func encodeSessionTitle(id: Int, sessionID: String, title: String) -> String {
+        let quotedSession = GatewayJSON.encodeJSONString(sessionID)
+        let quotedTitle = GatewayJSON.encodeJSONString(title)
+        return "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"method\":\"session.title\",\"params\":{\"session_id\":\(quotedSession),\"title\":\(quotedTitle)}}"
     }
 
     /// Explicit wire mapping: the internal `allowOnce` action is sent as
