@@ -14,11 +14,16 @@ struct AccountScope: Hashable, Sendable, Codable {
         profileID: String,
         storedSessionID: String
     ) {
-        let trimmedAccount = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.accountID = trimmedAccount.isEmpty ? "account-default" : trimmedAccount
+        self.accountID = AccountScope.normalizedAccountID(accountID)
         self.origin = AccountScope.normalizedOrigin(origin)
         self.profileID = profileID
         self.storedSessionID = storedSessionID
+    }
+
+    /// Trims an account id and maps an empty value to the default account.
+    static func normalizedAccountID(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "account-default" : trimmed
     }
 
     /// Normalizes an origin to lowercase scheme/host with optional explicit port
@@ -42,6 +47,25 @@ struct AccountScope: Hashable, Sendable, Codable {
             return normalized
         }
         return value.lowercased()
+    }
+}
+
+/// Identity of one bot: account, normalized origin and profile. The bot's main
+/// chat session id is not known until the title lookup resolves.
+struct BotScope: Hashable, Sendable {
+    let accountID: String
+    let origin: String
+    let profileID: String
+
+    init(accountID: String = "account-default", origin: String, profileID: String) {
+        let scope = AccountScope(accountID: accountID, origin: origin, profileID: profileID, storedSessionID: "")
+        self.accountID = scope.accountID
+        self.origin = scope.origin
+        self.profileID = scope.profileID
+    }
+
+    func accountScope(storedSessionID: String) -> AccountScope {
+        AccountScope(accountID: accountID, origin: origin, profileID: profileID, storedSessionID: storedSessionID)
     }
 }
 
@@ -81,6 +105,20 @@ enum DefaultResolution: Equatable, Sendable {
     case wrongScope
 }
 
+/// Ticket captured when the user taps a bot, before its main chat lookup has
+/// an id to key a stored session by.
+struct BotTicket: Equatable, Sendable {
+    let bot: BotScope
+    let generation: Int
+    let logoutGeneration: Int
+}
+
+/// Result of completing a bot ticket with its found main chat.
+enum BotNavigationResult: Equatable, Sendable {
+    case navigate(SessionKey)
+    case superseded, cancelled, wrongBot
+}
+
 /// Result of delivering a push route to an ephemeral alias.
 enum PushAcceptance: Equatable, Sendable {
     case accepted(SessionKey)
@@ -97,6 +135,7 @@ struct LiveSessionRouter: Sendable {
     private var acceptedPushRouteIDs: [AccountScope: Set<String>] = [:]
     private var generationByScope: [AccountScope: Int] = [:]
     private var logoutGenerationByAccount: [String: Int] = [:]
+    private var intentGeneration = 0
 
     init() {}
 
@@ -117,6 +156,7 @@ struct LiveSessionRouter: Sendable {
     mutating func select(_ key: SessionKey) {
         explicitTargets[key.scope] = key
         bump(key.scope)
+        intentGeneration += 1
     }
 
     /// Push route for a live alias. Route IDs are deduplicated per scope; the
@@ -143,6 +183,7 @@ struct LiveSessionRouter: Sendable {
         acceptedPushRouteIDs[key.scope] = accepted
         explicitTargets[key.scope] = key
         bump(key.scope)
+        intentGeneration += 1
         return .accepted(key)
     }
 
@@ -173,6 +214,36 @@ struct LiveSessionRouter: Sendable {
         return .resolved(SessionKey(scope: ticket.scope, conversationID: defaultConversationID))
     }
 
+    /// Captures a ticket for one bot tap. Any later selection, accepted push,
+    /// bot tap or account switch supersedes this ticket.
+    mutating func beginBotResolution(for bot: BotScope) -> BotTicket {
+        intentGeneration += 1
+        return BotTicket(bot: bot, generation: intentGeneration, logoutGeneration: logoutGenerationByAccount[bot.accountID] ?? 0)
+    }
+
+    /// Completes a bot ticket with the lookup's found chat. The latest intent
+    /// across the app wins; logout of the ticket's account always cancels it,
+    /// even after logging back in. Navigation becomes the explicit target.
+    mutating func resolveBot(_ ticket: BotTicket, found: BotChat) -> BotNavigationResult {
+        if ticket.logoutGeneration != (logoutGenerationByAccount[ticket.bot.accountID] ?? 0) {
+            return .cancelled
+        }
+        guard ticket.generation == intentGeneration else { return .superseded }
+        guard found.bot == ticket.bot else { return .wrongBot }
+        let scope = ticket.bot.accountScope(storedSessionID: found.registryID)
+        let key = SessionKey(scope: scope, conversationID: found.openID)
+        explicitTargets[scope] = key
+        bump(scope)
+        intentGeneration += 1
+        return .navigate(key)
+    }
+
+    /// Explicit account switch supersedes all outstanding bot tickets without
+    /// changing any current target.
+    mutating func accountSwitched() {
+        intentGeneration += 1
+    }
+
     /// Current latest explicit target for a scope, if any.
     func explicitTarget(for scope: AccountScope) -> SessionKey? {
         explicitTargets[scope]
@@ -181,11 +252,12 @@ struct LiveSessionRouter: Sendable {
     /// Logout purge: removes all ephemeral aliases, explicit targets, route
     /// dedupe state and generations for one account across every scope.
     mutating func purge(accountID: String) {
-        bindings = bindings.filter { $0.value.scope.accountID != accountID }
-        explicitTargets = explicitTargets.filter { $0.key.accountID != accountID }
-        acceptedPushRouteIDs = acceptedPushRouteIDs.filter { $0.key.accountID != accountID }
-        generationByScope = generationByScope.filter { $0.key.accountID != accountID }
-        logoutGenerationByAccount[accountID, default: 0] += 1
+        let normalized = AccountScope.normalizedAccountID(accountID)
+        bindings = bindings.filter { $0.value.scope.accountID != normalized }
+        explicitTargets = explicitTargets.filter { $0.key.accountID != normalized }
+        acceptedPushRouteIDs = acceptedPushRouteIDs.filter { $0.key.accountID != normalized }
+        generationByScope = generationByScope.filter { $0.key.accountID != normalized }
+        logoutGenerationByAccount[normalized, default: 0] += 1
     }
 
     private mutating func bump(_ scope: AccountScope) {
@@ -218,7 +290,8 @@ struct SessionTranscriptStore: Sendable {
 
     /// Logout purge for one account. Other accounts are untouched.
     mutating func purge(accountID: String) {
-        transcripts = transcripts.filter { $0.key.scope.accountID != accountID }
-        seenMessageIDs = seenMessageIDs.filter { $0.key.scope.accountID != accountID }
+        let normalized = AccountScope.normalizedAccountID(accountID)
+        transcripts = transcripts.filter { $0.key.scope.accountID != normalized }
+        seenMessageIDs = seenMessageIDs.filter { $0.key.scope.accountID != normalized }
     }
 }

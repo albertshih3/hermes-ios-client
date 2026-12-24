@@ -24,4 +24,15 @@ final class RecordingGatewayTransport {
         record(effects)
         return effects
     }
+
+    @discardableResult
+    func deliver(
+        _ json: String,
+        to lookup: inout BotChatLookup,
+        on socket: SocketID
+    ) -> [GatewayEffect] {
+        let effects = lookup.receive(json, on: socket)
+        record(effects)
+        return effects
+    }
 }
