@@ -16,7 +16,33 @@ struct ApprovalOffer: Equatable, Sendable, Identifiable {
     let title: String
     let detail: String
     let choices: [ApprovalChoice]
-    let expiresAt: Int
+    /// Optional expiry. `nil` means the server manages the request lifetime.
+    let expiresAt: Int?
+    /// False when the request supplied no command or only whitespace, so the
+    /// description is shown instead and the UI must not present it as a command.
+    let hasCommand: Bool
+
+    init(
+        id: String,
+        rpcRequestID: String,
+        scope: AccountScope,
+        conversationID: String,
+        title: String,
+        detail: String,
+        choices: [ApprovalChoice],
+        expiresAt: Int? = nil,
+        hasCommand: Bool = true
+    ) {
+        self.id = id
+        self.rpcRequestID = rpcRequestID
+        self.scope = scope
+        self.conversationID = conversationID
+        self.title = title
+        self.detail = detail
+        self.choices = choices
+        self.expiresAt = expiresAt
+        self.hasCommand = hasCommand
+    }
 }
 
 /// Approval identity is scoped by account scope, conversation, connection epoch
@@ -180,6 +206,13 @@ struct ApprovalCenter: Equatable, Sendable {
         return closed.contains(key) || resolved[key] != nil
     }
 
+    /// Clears choices recorded by explicit client answers so a reconnect can
+    /// re-present a still-open request. Server-resolved and withdrawn keys stay
+    /// closed because they live in the separate closed set.
+    mutating func forgetAnsweredChoices() {
+        resolved.removeAll()
+    }
+
     /// Withdraws an active offer, for example after `request.cancel` or a replay
     /// resolution event. A withdrawn approval can never be answered.
     @discardableResult
@@ -324,7 +357,10 @@ struct ApprovalCenter: Equatable, Sendable {
     /// Expires offers whose deadline has been reached and returns their RPC IDs.
     @discardableResult
     mutating func expire(now: Int) -> [String] {
-        let expiredKeys = active.filter { now >= $0.value.expiresAt }.map(\.key)
+        let expiredKeys = active.filter { offer in
+            guard let expiresAt = offer.value.expiresAt else { return false }
+            return now >= expiresAt
+        }.map(\.key)
         for key in expiredKeys {
             active.removeValue(forKey: key)
             closed.insert(key)
@@ -386,7 +422,7 @@ struct ApprovalCenter: Equatable, Sendable {
         guard offer.conversationID == conversationID else {
             return .rejected(.wrongConversation)
         }
-        if now >= offer.expiresAt {
+        if let expiresAt = offer.expiresAt, now >= expiresAt {
             active.removeValue(forKey: key)
             closed.insert(key)
             return .rejected(.expired)

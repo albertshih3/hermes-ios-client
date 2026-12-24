@@ -173,10 +173,9 @@ struct SessionApprovalGate: Equatable, Sendable {
         let result = replay.applyRecovery(recovery)
         switch result {
         case .applied:
+            // Replay.applyRecovery already validated every snapshot envelope.
             let offers: [ApprovalOffer] = recovery.openRequests.compactMap { request in
-                guard request.hasValidEnvelope(for: session),
-                      case .approval(let offer) = request.payload
-                else { return nil }
+                guard case .approval(let offer) = request.payload else { return nil }
                 return offer
             }
             approvals.reconcileAuthoritative(
@@ -190,6 +189,43 @@ struct SessionApprovalGate: Equatable, Sendable {
             suspendApprovals()
         }
         return result
+    }
+
+    /// Offers one live approval request on the confirmed epoch while the gate
+    /// is actionable. Presentation changes invalidate earlier tokens.
+    @discardableResult
+    mutating func offerLive(_ offer: ApprovalOffer) -> Bool {
+        guard !isSuspended, let epoch = replay.epoch else { return false }
+        let changed = approvals.offer(offer, connectionEpoch: epoch)
+        if changed {
+            invalidatePresentation()
+        }
+        return changed
+    }
+
+    /// Withdraws one live request by its outer RPC ID, for example after a
+    /// `request.cancel` event. Withdrawal is safe in every state.
+    @discardableResult
+    mutating func withdrawLive(rpcRequestID: String) -> Bool {
+        guard let epoch = replay.epoch else { return false }
+        let changed = approvals.withdraw(
+            rpcRequestID: rpcRequestID,
+            connectionEpoch: epoch,
+            scope: session.scope,
+            conversationID: session.conversationID
+        )
+        if changed {
+            invalidatePresentation()
+        }
+        return changed
+    }
+
+    /// Prepares a fresh socket: earlier decision tokens are invalidated,
+    /// approvals are suspended until a covering read, and choices answered on
+    /// the previous socket are forgotten while terminal resolutions remain.
+    mutating func prepareNewSocket() {
+        approvals.forgetAnsweredChoices()
+        disconnect()
     }
 
     /// Disconnect closes active approvals and suppresses the channel until an

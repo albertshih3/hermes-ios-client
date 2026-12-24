@@ -541,7 +541,7 @@ struct ReplayState: Equatable, Sendable {
                 needsReconciliation = true
                 return .recoveryRejected(.invalidEnvelope)
             }
-            if snapshotByID[request.id] != nil {
+            if snapshotByID[request.id] != nil || resolvedRequestIDs.contains(request.id) {
                 needsReconciliation = true
                 return .recoveryRejected(.invalidSnapshot)
             }
@@ -551,9 +551,14 @@ struct ReplayState: Equatable, Sendable {
         if !sortedEntries.isEmpty {
             var historyRequests: [String: ServerRequest] = [:]
             var historyOpenIDs: Set<String> = []
+            var resolvedInHistory: Set<String> = []
             for entry in sortedEntries {
                 switch entry.payload {
                 case .serverRequest(let request):
+                    if resolvedInHistory.contains(request.id) {
+                        needsReconciliation = true
+                        return .recoveryRejected(.invalidEntries)
+                    }
                     if let existing = historyRequests[request.id], existing != request {
                         needsReconciliation = true
                         return .recoveryRejected(.invalidEntries)
@@ -562,6 +567,7 @@ struct ReplayState: Equatable, Sendable {
                     historyOpenIDs.insert(request.id)
                 case .event(.requestResolved(let requestID)):
                     historyOpenIDs.remove(requestID)
+                    resolvedInHistory.insert(requestID)
                 default:
                     break
                 }
@@ -583,12 +589,18 @@ struct ReplayState: Equatable, Sendable {
 
         let previousOpen = openRequests
         let previousEpoch = epoch
+        var nextResolved = resolvedRequestIDs
+        for entry in sortedEntries {
+            if case .event(.requestResolved(let requestID)) = entry.payload {
+                nextResolved.insert(requestID)
+            }
+        }
 
         epoch = recovery.epoch
         lastSeq = recovery.latestSeq
         openRequests = snapshotByID
         knownRequestIDs = Set(snapshotByID.keys)
-        resolvedRequestIDs = []
+        resolvedRequestIDs = nextResolved
         appliedEntryIDs = Set(sortedEntries.map(\.id))
         recordHighWater(epoch: recovery.epoch, seq: recovery.latestSeq)
         needsReconciliation = false

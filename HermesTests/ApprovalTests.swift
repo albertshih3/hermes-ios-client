@@ -168,6 +168,34 @@ struct ApprovalTests {
         #expect(center.activeOffer(rpcRequestID: "rpc-late", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") != nil)
     }
 
+    @Test func serverManagedNilExpiryNeverExpires() {
+        var center = ApprovalCenter()
+        let serverManaged = ApprovalOffer(
+            id: "approval-nil",
+            rpcRequestID: "rpc-nil",
+            scope: scope,
+            conversationID: "conv-1",
+            title: "Server managed",
+            detail: "No wire expiry",
+            choices: [.allowOnce, .deny],
+            expiresAt: nil
+        )
+        let offered = center.offer(serverManaged, connectionEpoch: epoch)
+        #expect(offered)
+        let expired = center.expire(now: Int.max)
+        #expect(expired.isEmpty)
+        #expect(center.activeOffer(rpcRequestID: "rpc-nil", connectionEpoch: epoch, scope: scope, conversationID: "conv-1") == serverManaged)
+        let decision = center.decide(
+            rpcRequestID: "rpc-nil",
+            choice: .allowOnce,
+            connectionEpoch: epoch,
+            scope: scope,
+            conversationID: "conv-1",
+            now: Int.max
+        )
+        #expect(decision == .accepted(rpcRequestID: "rpc-nil", choice: .allowOnce))
+    }
+
     @Test func unknownApprovalCannotBeAuthorized() {
         var center = ApprovalCenter()
         let decision = center.decide(

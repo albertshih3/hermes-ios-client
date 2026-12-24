@@ -37,6 +37,21 @@ expect_fail() {
   echo "OK: $label"
 }
 
+expect_fail_message() {
+  local label="$1"
+  local needle="$2"
+  shift 2
+  local output
+  if output="$("$@" 2>&1)"; then
+    fail "$label unexpectedly succeeded"
+  fi
+  case "$output" in
+    *"$needle"*) ;;
+    *) fail "$label missing expected message '$needle': $output" ;;
+  esac
+  echo "OK: $label"
+}
+
 echo "== pre-commit =="
 echo baseline > tracked.txt
 git add tracked.txt
@@ -118,12 +133,80 @@ expect_fail "record_tested_sha refuses dirty tree" hermes_record_tested_sha "$(h
 [ ! -e "$(hermes_marker_path)" ] || fail "dirty record_tested_sha left marker"
 git restore tracked.txt
 
-echo "== full pre-pr.sh flow in scratch with stub build tools =="
+echo "== release network guard =="
+NG_DIR="$SCRATCH/netguard"
+mkdir -p "$NG_DIR"
+mkdir -p "$NG_DIR/missing/Hermes.app"
+expect_fail_message "network guard rejects missing binary" "missing or unreadable" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/missing/Hermes.app"
+mkdir -p "$NG_DIR/text/Hermes.app"
+printf 'release-only\n' > "$NG_DIR/text/Hermes.app/Hermes"
+expect_fail_message "network guard rejects text file" "not a Mach-O executable" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/text/Hermes.app"
+
+printf 'int main(void) { return 0; }\n' | xcrun clang -x c - -o "$NG_DIR/clean-macho"
+mkdir -p "$NG_DIR/clean/Hermes.app"
+cp "$NG_DIR/clean-macho" "$NG_DIR/clean/Hermes.app/Hermes"
+if "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/clean/Hermes.app" >/dev/null 2>&1; then
+  echo "OK: network guard accepts clean Mach-O"
+else
+  fail "network guard rejected clean Mach-O"
+fi
+
+printf '#include <sys/socket.h>\nint main(void) { return socket(0, 0, 0); }\n' | xcrun clang -x c - -o "$NG_DIR/net-macho"
+mkdir -p "$NG_DIR/net/Hermes.app"
+cp "$NG_DIR/net-macho" "$NG_DIR/net/Hermes.app/Hermes"
+expect_fail_message "network guard rejects Mach-O importing socket" "socket/connect symbol" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/net/Hermes.app"
+
+printf 'const char *name = "RecordingGatewayTransport"; int main(void) { return name[0] == 0; }\n' | xcrun clang -x c - -O0 -o "$NG_DIR/record-macho"
+mkdir -p "$NG_DIR/record/Hermes.app"
+cp "$NG_DIR/record-macho" "$NG_DIR/record/Hermes.app/Hermes"
+expect_fail_message "network guard rejects recording transport name" "RecordingGatewayTransport" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/record/Hermes.app"
+
+mkdir -p "$NG_DIR/framework/Hermes.app/Frameworks/Bad.framework"
+cp "$NG_DIR/clean-macho" "$NG_DIR/framework/Hermes.app/Hermes"
+cp "$NG_DIR/net-macho" "$NG_DIR/framework/Hermes.app/Frameworks/Bad.framework/Bad"
+expect_fail_message "network guard rejects networking Mach-O in Frameworks" "socket/connect symbol" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/framework/Hermes.app"
+
+printf 'typedef struct nw_connection_s *nw_connection_t;\nnw_connection_t nw_connection_create(void *, void *);\nint main(void) { return nw_connection_create(0, 0) != 0; }\n' | xcrun clang -x c - -framework Network -o "$NG_DIR/nw-macho"
+mkdir -p "$NG_DIR/nw/Hermes.app"
+cp "$NG_DIR/nw-macho" "$NG_DIR/nw/Hermes.app/Hermes"
+expect_fail_message "network guard rejects nw_connection_create import" "nw_ found" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/nw/Hermes.app"
+
+printf 'int main(void) { return 0; }\n' | xcrun clang -x c - -framework Network -Wl,-needed_framework,Network -o "$NG_DIR/linked-network-macho"
+mkdir -p "$NG_DIR/linked-network/Hermes.app"
+cp "$NG_DIR/linked-network-macho" "$NG_DIR/linked-network/Hermes.app/Hermes"
+expect_fail_message "network guard rejects Mach-O linked to Network framework" "Network.framework" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/linked-network/Hermes.app"
+
+FIND_FAIL_BIN="$NG_DIR/findfail-bin"
+mkdir -p "$FIND_FAIL_BIN"
+cat > "$FIND_FAIL_BIN/find" <<'STUB'
+#!/bin/sh
+exit 1
+STUB
+chmod +x "$FIND_FAIL_BIN/find"
+expect_fail_message "network guard fails closed on find error" "find failed" env PATH="$FIND_FAIL_BIN:$PATH" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/clean/Hermes.app"
+
+GREP_FAIL_BIN="$NG_DIR/grepfail-bin"
+mkdir -p "$GREP_FAIL_BIN"
+cat > "$GREP_FAIL_BIN/grep" <<'STUB'
+#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "-Eq" ]; then
+    exit 2
+  fi
+done
+exec /usr/bin/grep "$@"
+STUB
+chmod +x "$GREP_FAIL_BIN/grep"
+expect_fail_message "network guard fails closed on grep error" "grep failed while scanning Release Mach-O" env PATH="$GREP_FAIL_BIN:$PATH" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/clean/Hermes.app"
+
+CLEAN_MACHO="$NG_DIR/clean-macho"
+
+ echo "== full pre-pr.sh flow in scratch with stub build tools =="
 PR_REPO="$SCRATCH/prepr-repo"
 FAKE_BIN="$SCRATCH/fakebin"
 PR_WORK="$SCRATCH/prepr-work"
 mkdir -p "$PR_REPO/scripts" "$PR_REPO/Hermes.xcodeproj" "$FAKE_BIN"
-for script in pre-pr.sh sha-guard.sh select-simulator.sh check-release-fixtures.sh check-debug-fixture-control.sh; do
+for script in pre-pr.sh sha-guard.sh select-simulator.sh check-release-fixtures.sh check-release-no-network.sh check-debug-fixture-control.sh; do
   cp "$REPO_ROOT/scripts/$script" "$PR_REPO/scripts/$script"
 done
 chmod +x "$PR_REPO"/scripts/*.sh
@@ -157,7 +240,7 @@ mkdir -p "$app"
 if [ "$config" = "Debug" ]; then
   printf 'HERMES_FIXTURE_EXCLUSION_MARKER Mint Keeper Offline fixture reply\n' > "$app/Hermes"
 else
-  printf 'release-only\n' > "$app/Hermes"
+  cp "$CLEAN_MACHO" "$app/Hermes"
 fi
 exit 0
 STUB
@@ -172,7 +255,7 @@ git -C "$PR_REPO" commit -q -m "pre-pr baseline"
 
 (
   cd "$PR_REPO"
-  PATH="$FAKE_BIN:$PATH" HERMES_PRE_PR_WORK_ROOT="$PR_WORK" scripts/pre-pr.sh >/dev/null
+  PATH="$FAKE_BIN:$PATH" HERMES_PRE_PR_WORK_ROOT="$PR_WORK" CLEAN_MACHO="$CLEAN_MACHO" scripts/pre-pr.sh >/dev/null
 )
 pr_head="$(git -C "$PR_REPO" rev-parse HEAD)"
 [ "$(cat "$PR_REPO/.git/hermes-tested-sha" 2>/dev/null)" = "$pr_head" ] \
@@ -180,7 +263,7 @@ pr_head="$(git -C "$PR_REPO" rev-parse HEAD)"
 echo "OK: full pre-pr certification flow records tested SHA"
 
 echo dirty > "$PR_REPO/untracked-dirty.txt"
-if (cd "$PR_REPO" && PATH="$FAKE_BIN:$PATH" HERMES_PRE_PR_WORK_ROOT="$PR_WORK" scripts/pre-pr.sh >/dev/null 2>&1); then
+if (cd "$PR_REPO" && PATH="$FAKE_BIN:$PATH" HERMES_PRE_PR_WORK_ROOT="$PR_WORK" CLEAN_MACHO="$CLEAN_MACHO" scripts/pre-pr.sh >/dev/null 2>&1); then
   fail "full pre-pr flow certified a dirty tree"
 fi
 [ ! -e "$PR_REPO/.git/hermes-tested-sha" ] || fail "failed full pre-pr flow left marker"

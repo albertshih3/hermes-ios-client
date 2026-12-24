@@ -1,7 +1,7 @@
 #!/bin/bash
 # Reusable pre-PR command. Runs real tests on both target simulators
 # (iPhone 17e and iPhone 18 Pro Max), builds an unsigned Release simulator app,
-# and verifies DEBUG fixture exclusion.
+# and verifies DEBUG fixture exclusion and Release network exclusion.
 #
 # Certification runs (default) require a clean tree before testing, capture
 # HEAD, and recheck both HEAD and the tree after testing before recording the
@@ -93,7 +93,9 @@ xcodebuild build \
   -derivedDataPath "$RELEASE_DD" \
   CODE_SIGNING_ALLOWED=NO
 
-scripts/check-release-fixtures.sh "$RELEASE_DD/Build/Products/Release-iphonesimulator/Hermes.app"
+RELEASE_APP="$RELEASE_DD/Build/Products/Release-iphonesimulator/Hermes.app"
+scripts/check-release-fixtures.sh "$RELEASE_APP"
+scripts/check-release-no-network.sh "$RELEASE_APP"
 
 if [ "$certify" -eq 1 ]; then
   # Recheck both HEAD and the tree after testing before certifying.
