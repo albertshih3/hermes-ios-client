@@ -35,4 +35,15 @@ final class RecordingGatewayTransport {
         record(effects)
         return effects
     }
+
+    @discardableResult
+    func deliver(
+        _ json: String,
+        to conversation: inout AuthorityConversation,
+        on socket: SocketID
+    ) -> [GatewayEffect] {
+        let effects = conversation.receive(json, on: socket)
+        record(effects)
+        return effects
+    }
 }

@@ -25,6 +25,8 @@ enum GatewayStatus: Equatable, Sendable {
     case needsRetry
     case needsNewSocket
     case needsNewConversation
+    /// The socket uses a format this reducer does not model.
+    case wrongFormat
     case closed
 }
 
@@ -76,6 +78,7 @@ struct GatewayConversation: Equatable, Sendable {
         case needsRetry(baseline: Bool)
         case needsNewSocket
         case needsNewConversation
+        case wrongFormat
         case closed
         case loggedOut
 
@@ -95,6 +98,8 @@ struct GatewayConversation: Equatable, Sendable {
                 return .needsNewSocket
             case .needsNewConversation:
                 return .needsNewConversation
+            case .wrongFormat:
+                return .wrongFormat
             case .closed, .loggedOut:
                 return .closed
             }
@@ -300,9 +305,16 @@ struct GatewayConversation: Equatable, Sendable {
 
     private mutating func apply(_ frame: GatewayFrame, on socket: SocketID) -> [GatewayEffect] {
         if phase == .awaitingReady {
-            guard case .ready(let newEpoch, _) = frame else {
+            guard case .ready(let newEpoch, let sessionAuthority) = frame else {
                 if case .ignored = frame { return [] }
                 burnSocket()
+                return []
+            }
+            if sessionAuthority {
+                currentSocket = nil
+                clearHeldAndObservations()
+                gate.disconnect()
+                phase = .wrongFormat
                 return []
             }
             return applyReady(newEpoch, on: socket)
@@ -379,7 +391,7 @@ struct GatewayConversation: Equatable, Sendable {
             retryBaseline = baselineInProgress
         } else {
             switch phase {
-            case .loggedOut, .closed, .needsNewSocket, .needsNewConversation, .idle:
+            case .loggedOut, .closed, .needsNewSocket, .needsNewConversation, .wrongFormat, .idle:
                 return []
             default:
                 retryBaseline = nil

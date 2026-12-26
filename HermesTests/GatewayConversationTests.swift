@@ -45,16 +45,57 @@ struct GatewayConversationTests {
         return (conversation, socket, transport)
     }
 
-    @Test func readySessionAuthorityDoesNotChangeConversationFlow() {
+    @Test func readyLegacySessionAuthorityDoesNotChangeConversationFlow() {
         let expected = [
             #"{"jsonrpc":"2.0","id":1,"method":"session.events.since","params":{"session_id":"live-1","last_seen":0}}"#,
             #"{"jsonrpc":"2.0","id":2,"method":"session.events.since","params":{"session_id":"live-1","last_seen":1}}"#
         ]
-        for authority in [nil, "null", "false", "true"] {
+        for authority in [nil, "null", "false"] {
             let (conversation, _, transport) = liveConversation(openRequests: "[]", sessionAuthority: authority)
             #expect(conversation.status == .live)
             #expect(transport.recorded == expected)
         }
+    }
+
+    @Test func readyWithSessionAuthorityTrueIsWrongFormatAndOpenSocketWorksAgain() {
+        var conversation = GatewayConversation(session: session, sessionID: "live-1")
+        let transport = RecordingGatewayTransport()
+        let socket = conversation.openSocket()
+        let authoritative = #"{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"replay_epoch":"epoch-a","session_authority":true}}}"#
+        #expect(transport.deliver(authoritative, to: &conversation, on: socket).isEmpty)
+        #expect(conversation.status == .wrongFormat)
+        #expect(conversation.presentedApprovals().isEmpty)
+        #expect(transport.recorded.isEmpty)
+        #expect(conversation.retry().isEmpty)
+        #expect(conversation.decide(
+            token: ApprovalDecisionToken(
+                session: session,
+                epoch: "epoch-a",
+                rpcRequestID: "srq-1",
+                presentationGeneration: 0,
+                offer: ApprovalOffer(
+                    id: "r1",
+                    rpcRequestID: "srq-1",
+                    scope: scope,
+                    conversationID: "conv-1",
+                    title: "echo",
+                    detail: "",
+                    choices: [.allowOnce]
+                )
+            ),
+            choice: .allowOnce,
+            now: 1
+        ).1.isEmpty)
+        #expect(conversation.receive(#"{"jsonrpc":"2.0","method":"event","params":{"type":"status.update","session_id":"live-1","seq":1}}"#, on: socket).isEmpty)
+        #expect(conversation.status == .wrongFormat)
+
+        let nextSocket = conversation.openSocket()
+        #expect(nextSocket != socket)
+        #expect(conversation.status == .awaitingReady)
+        let legacy = #"{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"replay_epoch":"epoch-a"}}}"#
+        let effects = transport.deliver(legacy, to: &conversation, on: nextSocket)
+        #expect(effects == [.send(#"{"jsonrpc":"2.0","id":1,"method":"session.events.since","params":{"session_id":"live-1","last_seen":0}}"#, on: nextSocket)])
+        #expect(conversation.status == .recovering)
     }
 
     @Test func approvalChoicesAreExactIntersectionWithOnceAndDenyOnly() {
