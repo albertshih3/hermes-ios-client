@@ -300,7 +300,7 @@ struct GatewayConversation: Equatable, Sendable {
 
     private mutating func apply(_ frame: GatewayFrame, on socket: SocketID) -> [GatewayEffect] {
         if phase == .awaitingReady {
-            guard case .ready(let newEpoch) = frame else {
+            guard case .ready(let newEpoch, _) = frame else {
                 if case .ignored = frame { return [] }
                 burnSocket()
                 return []

@@ -62,7 +62,7 @@ struct GatewayFrameTests {
         #expect(GatewayFrameCodec.decode("{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"status.update\",\"session_id\":\"\(tooLongID)\",\"seq\":1}}") == .failure(.invalidEvent))
         #expect(GatewayFrameCodec.decode(#"{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"replay_epoch":"bad epoch"}}}"#) == .failure(.invalidEvent))
         #expect(GatewayFrameCodec.decode("{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"gateway.ready\",\"payload\":{\"replay_epoch\":\"\(tooLongID)\"}}}") == .failure(.invalidEvent))
-        if case .success(.ready(let epoch)) = GatewayFrameCodec.decode("{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"gateway.ready\",\"payload\":{\"replay_epoch\":\"\(maxID)\"}}}") {
+        if case .success(.ready(let epoch, _)) = GatewayFrameCodec.decode("{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"gateway.ready\",\"payload\":{\"replay_epoch\":\"\(maxID)\"}}}") {
             #expect(epoch == maxID)
         } else {
             Issue.record("Expected 256-byte ASCII replay_epoch to decode")
@@ -82,7 +82,7 @@ struct GatewayFrameTests {
             if case .success(let frame) = GatewayFrameCodec.decode(text) { return frame }
             return nil
         }
-        #expect(decoded(#"{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","session_id":"","payload":{"replay_epoch":"epoch-a"}}}"#) == .ready(replayEpoch: "epoch-a"))
+        #expect(decoded(#"{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","session_id":"","payload":{"replay_epoch":"epoch-a"}}}"#) == .ready(replayEpoch: "epoch-a", sessionAuthority: false))
         #expect(GatewayFrameCodec.decode(#"{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"replay_epoch":""}}}"#) == .failure(.invalidEvent))
         #expect(GatewayFrameCodec.decode(#"{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","session_id":"live-1","payload":{"replay_epoch":"epoch-a"}}}"#) == .failure(.invalidEvent))
         #expect(GatewayFrameCodec.decode(#"{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","seq":1,"payload":{"replay_epoch":"epoch-a"}}}"#) == .failure(.invalidEvent))
