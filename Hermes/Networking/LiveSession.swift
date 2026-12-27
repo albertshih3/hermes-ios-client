@@ -666,6 +666,7 @@ final class LiveSession {
         var query: [(String, String)] = [
             ("profile", "default"),
             ("limit", "100"),
+            ("order", "latest"),
             ("include_compacted", "true"),
             ("inline_images", "false"),
             ("tool_preview_chars", "200")

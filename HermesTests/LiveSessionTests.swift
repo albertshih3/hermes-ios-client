@@ -1092,7 +1092,7 @@ struct LiveSessionTests {
         #expect(live.state == .showing(lastLoaded: fixedDate))
         #expect(live.lastLoadedAt == fixedDate)
         let cursorRequest = try #require(http.recorded.last)
-        #expect(cursorRequest.url.contains("profile=default&limit=100&include_compacted=true&inline_images=false&tool_preview_chars=200&before_cursor=cursor-1"))
+        #expect(cursorRequest.url.contains("profile=default&limit=100&order=latest&include_compacted=true&inline_images=false&tool_preview_chars=200&before_cursor=cursor-1"))
 
         await live.loadEarlierMessages()
         #expect(live.messages.map(\.id) == ["hermes-0", "hermes-1", "hermes-2"])
@@ -1115,6 +1115,64 @@ struct LiveSessionTests {
         #expect(live.nextCursor == nil)
         #expect(live.earlierFailure == nil)
         #expect(live.state == .showing(lastLoaded: fixedDate))
+    }
+
+    @MainActor
+    @Test func historyRequestsLatestOrderAndLoadsOlderPagesWithIt() async throws {
+        let http = FakeHTTP { request in
+            let url = request.url?.absoluteString ?? ""
+            if url.hasSuffix("/api/auth/ws-ticket") {
+                return FakeHTTP.reply(200, body: LiveTestData.wsTicketBody, for: request)
+            }
+            if request.httpMethod == "GET", url.contains("/messages") {
+                if url.contains("before_cursor=cursor-1") {
+                    return FakeHTTP.reply(
+                        200,
+                        body: #"{"session_id":"open-2","profile":"default","messages":[{"id":0,"role":"user","content":"older","timestamp":0}],"pagination":{"has_more":false,"next_cursor":null}}"#,
+                        for: request
+                    )
+                }
+                if url.contains("order=latest") {
+                    return FakeHTTP.reply(
+                        200,
+                        body: #"{"session_id":"open-2","profile":"default","messages":[{"id":2,"role":"user","content":"earlier latest page","timestamp":2},{"id":3,"role":"assistant","content":"latest","timestamp":3}],"pagination":{"has_more":true,"next_cursor":"cursor-1"}}"#,
+                        for: request
+                    )
+                }
+                return FakeHTTP.reply(
+                    200,
+                    body: #"{"session_id":"open-2","profile":"default","messages":[{"id":0,"role":"user","content":"older","timestamp":0},{"id":1,"role":"assistant","content":"oldest","timestamp":1}],"pagination":{"limit":100,"offset":0,"order":"oldest","returned":2}}"#,
+                    for: request
+                )
+            }
+            return FakeHTTP.reply(404, body: "{}", for: request)
+        }
+        let sockets = FakeSockets { _, socket in
+            socket.incoming = [LiveTestData.readyFrame, LiveTestData.lookupReply]
+        }
+        let (live, _) = seeded(http: http, sockets: sockets)
+        await live.openChat()
+
+        #expect(live.messages.map(\.id) == ["hermes-2", "hermes-3"])
+        #expect(live.messages.map(\.text) == ["earlier latest page", "latest"])
+        #expect(live.hasMoreEarlier)
+        #expect(live.nextCursor == "cursor-1")
+
+        await live.loadEarlierMessages()
+        #expect(live.messages.map(\.id) == ["hermes-0", "hermes-2", "hermes-3"])
+        #expect(live.hasMoreEarlier == false)
+        #expect(live.nextCursor == nil)
+
+        let historyRequests = http.recorded.filter {
+            $0.method == "GET" && $0.url.contains("/messages")
+        }
+        #expect(historyRequests.count == 2)
+        let firstRequest = try #require(historyRequests.first)
+        #expect(firstRequest.url == LiveTestData.historyURL)
+        let olderRequest = try #require(historyRequests.last)
+        #expect(olderRequest.url.contains("order=latest"))
+        #expect(olderRequest.url.contains("before_cursor=cursor-1"))
+        #expect(olderRequest.url == "https://chat.example/api/sessions/open-2/messages?profile=default&limit=100&order=latest&include_compacted=true&inline_images=false&tool_preview_chars=200&before_cursor=cursor-1")
     }
 
     @MainActor

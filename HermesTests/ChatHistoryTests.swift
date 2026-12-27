@@ -112,6 +112,11 @@ struct ChatHistoryTests {
         }
     }
 
+    @Test func oldestPageWithoutHasMoreIsRefused() {
+        let json = #"{"session_id":"s","profile":"default","messages":[{"id":1,"role":"user","content":"oldest","timestamp":1}],"pagination":{"limit":100,"offset":0,"order":"oldest","returned":1}}"#
+        #expect(decode(json) == nil)
+    }
+
     @Test func missingContentOrWrongContentTypeIsSkipped() throws {
         let json = #"{"session_id":"s","profile":"default","messages":[{"id":1,"role":"assistant","content":null,"timestamp":1},{"id":2,"role":"user","content":7,"timestamp":2},{"id":3,"role":"assistant","display_content":false,"content":null,"timestamp":3},{"id":4,"role":"assistant","content":"ok","display_kind":"anything","timestamp":4}],"pagination":{"has_more":false,"next_cursor":null}}"#
         let page = try #require(decode(json))
