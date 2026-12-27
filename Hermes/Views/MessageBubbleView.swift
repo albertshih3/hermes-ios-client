@@ -45,7 +45,12 @@ struct MessageBubbleView: View {
     }
 
     private var timeText: String {
-        message.timestamp.formatted(date: .omitted, time: .shortened)
+        MessageTimestampText.text(
+            for: message.timestamp,
+            now: Date(),
+            calendar: .current,
+            locale: .current
+        )
     }
 
     private var deliveryText: String? {

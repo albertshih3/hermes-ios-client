@@ -87,6 +87,9 @@ struct ChatHeaderView: View {
                     )
                     .frame(maxWidth: max(160, screenWidth - 2 * sideMargin - 104))
                     .accessibilityAddTraits(.isHeader)
+                if model.headerShowsReadOnly {
+                    readOnlyBadge
+                }
                 #if DEBUG
                 if model.isFixtureMode {
                     DebugModeBadge(compact: isAccessibilitySize)
@@ -135,6 +138,9 @@ struct ChatHeaderView: View {
                         )
                         .accessibilityAddTraits(.isHeader)
                     if !isAccessibilitySize {
+                        if model.headerShowsReadOnly {
+                            readOnlyBadge
+                        }
                         #if DEBUG
                         if model.isFixtureMode {
                             DebugModeBadge(compact: true)
@@ -145,6 +151,9 @@ struct ChatHeaderView: View {
                 Spacer(minLength: 4)
                 phoneButton
             }
+            if isAccessibilitySize, model.headerShowsReadOnly {
+                readOnlyBadge
+            }
             #if DEBUG
             if isAccessibilitySize, model.isFixtureMode {
                 DebugModeBadge(compact: true)
@@ -154,6 +163,16 @@ struct ChatHeaderView: View {
         .padding(.horizontal, sideMargin)
         .padding(.vertical, isAccessibilitySize ? 4 : 0)
         .frame(minHeight: ChatLayoutMetrics.compactHeaderHeight)
+    }
+
+    private var readOnlyBadge: some View {
+        Text(UnavailableCopy.readOnlyBadge)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(theme.secondaryText.color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(theme.surface.color))
+            .accessibilityLabel(UnavailableCopy.readOnlyBadge)
     }
 
     private var menuButton: some View {

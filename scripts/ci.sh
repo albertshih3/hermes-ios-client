@@ -50,6 +50,6 @@ xcodebuild build \
 
 RELEASE_APP="$WORK_ROOT/release-dd/Build/Products/Release-iphonesimulator/Hermes.app"
 scripts/check-release-fixtures.sh "$RELEASE_APP"
-scripts/check-release-no-network.sh "$RELEASE_APP"
+scripts/check-release-network.sh "$RELEASE_APP"
 
 echo "CI complete for ${SIM_NAME} (${UDID})"

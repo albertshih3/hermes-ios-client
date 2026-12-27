@@ -95,7 +95,7 @@ xcodebuild build \
 
 RELEASE_APP="$RELEASE_DD/Build/Products/Release-iphonesimulator/Hermes.app"
 scripts/check-release-fixtures.sh "$RELEASE_APP"
-scripts/check-release-no-network.sh "$RELEASE_APP"
+scripts/check-release-network.sh "$RELEASE_APP"
 
 if [ "$certify" -eq 1 ]; then
   # Recheck both HEAD and the tree after testing before certifying.

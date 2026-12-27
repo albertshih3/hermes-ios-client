@@ -470,7 +470,7 @@ struct AuthorityConversationTests {
     }
 
     @Test func presentedApprovalsIsReadableWithoutMutation() {
-        var (conversation, _, _) = live(prompts: "[\(approvalPrompt)]")
+        let (conversation, _, _) = live(prompts: "[\(approvalPrompt)]")
         let view = conversation
         #expect(view.presentedApprovals().map(\.offer.id) == ["p-1"])
     }
@@ -606,7 +606,7 @@ struct AuthorityConversationTests {
           {"kind":"approval","prompt_id":"p-kind-null","execution_generation":1,"choices":["once","deny"],"command":"echo x","approval_kind":null}
         ]
         """
-        var (conversation, _, _) = live(prompts: prompts)
+        let (conversation, _, _) = live(prompts: prompts)
         #expect(conversation.status == .live)
         #expect(conversation.presentedApprovals().map(\.offer.id).sorted() == ["p-edit-null", "p-effect-null", "p-filediff-null", "p-jobs-null", "p-kind-command", "p-kind-null"])
         let excluded = [
@@ -629,7 +629,7 @@ struct AuthorityConversationTests {
           {"kind":"approval","prompt_id":"p-runs-visible","execution_generation":1,"choices":["once","deny"],"command":"echo hi","runs_on":"build-box"}
         ]
         """
-        var (conversation, _, _) = live(prompts: prompts)
+        let (conversation, _, _) = live(prompts: prompts)
         let offers = Dictionary(uniqueKeysWithValues: conversation.presentedApprovals().map { ($0.offer.id, $0.offer) })
         #expect(offers["p-runs"]?.runsOn == "host\\u{0007}\\u{202E}\n\t")
         #expect(offers["p-runs-null"]?.runsOn == nil)

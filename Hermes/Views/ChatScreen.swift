@@ -28,7 +28,7 @@ struct ChatScreen: View {
     var body: some View {
         ZStack(alignment: .top) {
             background
-            if model.chat.messages.isEmpty {
+            if model.chat.messages.isEmpty, !model.canLoadEarlier {
                 emptyState
             } else {
                 transcript
@@ -83,6 +83,9 @@ struct ChatScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 18) {
+                    if model.canLoadEarlier {
+                        loadEarlierButton
+                    }
                     ForEach(model.chat.messages) { message in
                         MessageBubbleView(
                             message: message,
@@ -131,6 +134,10 @@ struct ChatScreen: View {
                     }
                 }
             }
+            .onChange(of: model.chat.messages.first?.id) { oldID, _ in
+                guard let oldID, model.chat.messages.contains(where: { $0.id == oldID }) else { return }
+                proxy.scrollTo(oldID, anchor: UnitPoint(x: 0.5, y: 0.25))
+            }
             .onChange(of: model.chat.messages.last?.id) { _, newID in
                 guard let newID, let last = model.chat.messages.last else { return }
                 if last.role == .user {
@@ -155,23 +162,85 @@ struct ChatScreen: View {
         }
     }
 
+    private var loadEarlierButton: some View {
+        Button {
+            Task { await model.loadEarlierMessages() }
+        } label: {
+            HStack(spacing: 8) {
+                if model.live.isLoadingEarlier {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Text("Load earlier messages")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.primaryText.color)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: ChatLayoutMetrics.hitTarget)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(theme.surface.color)
+                    .shadow(color: theme.shadow.color.opacity(0.08), radius: 8, x: 0, y: 3)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(model.live.isLoadingEarlier)
+        .accessibilityLabel("Load earlier messages")
+    }
+
     private var emptyState: some View {
         VStack {
             Spacer(minLength: 0)
             VStack(spacing: 10) {
-                Image(systemName: "wifi.slash")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(theme.secondaryText.color)
-                    .accessibilityHidden(true)
-                Text("Hermes is offline")
+                if model.isOpeningLiveChat {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: emptyIconName)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(theme.secondaryText.color)
+                        .accessibilityHidden(true)
+                }
+                Text(emptyTitle)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(theme.primaryText.color)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text("No live connection is available in this build. Calls, voice, attachments and live sessions are disabled. Nothing was sent or attempted.")
+                Text(emptyDetail)
                     .font(.subheadline)
                     .foregroundStyle(theme.secondaryText.color)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                if model.isSignedIn, model.liveFailure != nil {
+                    Button {
+                        Task { await model.openLiveChat() }
+                    } label: {
+                        Text("Try again")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.onAccent.color)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: ChatLayoutMetrics.hitTarget)
+                            .background(Capsule().fill(theme.accent(for: model.activeTone).color))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
+                if model.isOpeningLiveChat {
+                    Button {
+                        Task { await model.cancelOpen() }
+                    } label: {
+                        Text("Cancel")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.primaryText.color)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: ChatLayoutMetrics.hitTarget)
+                            .background(Capsule().fill(theme.background.color))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
             }
             .padding(20)
             .frame(maxWidth: 360)
@@ -185,6 +254,48 @@ struct ChatScreen: View {
         }
         .padding(.top, expandedHeaderHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyTitle: String {
+        if model.isOpeningLiveChat {
+            return "Opening chat"
+        }
+        if model.liveFailure != nil, model.isSignedIn {
+            return "Couldn’t open chat"
+        }
+        if model.isSignedIn {
+            if model.isShowingLiveHistory {
+                return "No messages yet"
+            }
+            return "Signed in"
+        }
+        return "Not connected"
+    }
+
+    private var emptyDetail: String {
+        if model.isOpeningLiveChat {
+            return "Looking up the main Hermes chat."
+        }
+        if let failure = model.liveFailure, model.isSignedIn {
+            return failure.message
+        }
+        if model.isSignedIn {
+            if model.isShowingLiveHistory {
+                return "This main chat has no messages to show."
+            }
+            return "Open the menu and tap Open chat to load recent history."
+        }
+        if case .failed(.signInEnded) = model.liveState {
+            return LiveFailure.signInEnded.message
+        }
+        return "Open the menu to connect. Live history is read-only and nothing is sent."
+    }
+
+    private var emptyIconName: String {
+        if model.isSignedIn {
+            return "clock.arrow.circlepath"
+        }
+        return "person.crop.circle.badge.questionmark"
     }
 
     private var bottomArea: some View {
