@@ -260,7 +260,7 @@ enum LiveTestData {
     static let lookupReply = #"{"jsonrpc":"2.0","id":1,"result":{"sessions":[{"id":"registry-1","resolved_id":"open-2","title":"Bot Chat"}]}}"#
     static let lookupRequest = #"{"jsonrpc":"2.0","id":1,"method":"session.list","params":{"profile":"default","title":"Bot Chat","limit":200,"include_hidden":true}}"#
     static let wsTicketBody = #"{"ticket":"ticket-1","ttl_seconds":30}"#
-    static let historyURL = "https://chat.example/api/sessions/open-2/messages?profile=default&limit=100&include_compacted=true&inline_images=false&tool_preview_chars=200"
+    static let historyURL = "https://chat.example/api/sessions/open-2/messages?profile=default&limit=100&order=latest&include_compacted=true&inline_images=false&tool_preview_chars=200"
 
     static let historyPage = #"{"session_id":"open-2","profile":"default","messages":[{"id":1,"role":"user","content":"hello","timestamp":1000,"display_kind":null},{"id":2,"role":"assistant","content":"hi there","timestamp":1001.5}],"pagination":{"has_more":false,"next_cursor":null}}"#
 
