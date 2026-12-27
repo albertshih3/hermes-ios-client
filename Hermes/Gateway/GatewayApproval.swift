@@ -13,9 +13,30 @@ enum GatewayApprovalParser {
         guard let requestID = params["request_id"]?.stringValue,
               GatewayFrameCodec.isValidIdentifier(requestID)
         else { return nil }
+        return offer(
+            id: requestID,
+            rpcRequestID: request.id,
+            session: session,
+            commandValue: params["command"],
+            descriptionValue: params["description"],
+            choicesValue: params["choices"]
+        )
+    }
+
+    /// Shared parsing, visibility, escaping and choice rules for both the
+    /// legacy approval params and authority-format prompts.
+    static func offer(
+        id: String,
+        rpcRequestID: String,
+        session: SessionKey,
+        commandValue: GatewayJSON?,
+        descriptionValue: GatewayJSON?,
+        choicesValue: GatewayJSON?,
+        runsOn: String? = nil
+    ) -> ApprovalOffer? {
         let command: String
         let hasCommand: Bool
-        if let commandValue = params["command"] {
+        if let commandValue {
             guard let value = commandValue.stringValue else { return nil }
             command = value
             hasCommand = value.unicodeScalars.contains { !$0.properties.isWhitespace }
@@ -24,7 +45,7 @@ enum GatewayApprovalParser {
             hasCommand = false
         }
         let description: String
-        if let descriptionValue = params["description"] {
+        if let descriptionValue {
             guard let value = descriptionValue.stringValue else { return nil }
             description = value
         } else {
@@ -32,7 +53,7 @@ enum GatewayApprovalParser {
         }
         let descriptionVisible = hasVisibleText(description)
         guard hasCommand || descriptionVisible else { return nil }
-        guard let choiceValues = params["choices"]?.arrayValue else { return nil }
+        guard let choiceValues = choicesValue?.arrayValue else { return nil }
         var sawOnce = false
         var sawDeny = false
         for choiceValue in choiceValues {
@@ -47,15 +68,16 @@ enum GatewayApprovalParser {
         let title = sanitize(hasCommand ? command : description)
         let detail = hasCommand ? sanitize(description) : ""
         return ApprovalOffer(
-            id: requestID,
-            rpcRequestID: request.id,
+            id: id,
+            rpcRequestID: rpcRequestID,
             scope: session.scope,
             conversationID: session.conversationID,
             title: title,
             detail: detail,
             choices: choices,
             expiresAt: nil,
-            hasCommand: hasCommand
+            hasCommand: hasCommand,
+            runsOn: runsOn
         )
     }
 

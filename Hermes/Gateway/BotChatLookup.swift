@@ -253,11 +253,14 @@ struct BotChatLookup: Equatable, Sendable {
         }
     }
 
-    private var hasValidProfile: Bool {
-        let profile = bot.profileID
-        return !profile.isEmpty
+    static func isValidProfile(_ profile: String) -> Bool {
+        !profile.isEmpty
             && profile == profile.trimmingCharacters(in: .whitespacesAndNewlines)
             && !profile.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+    }
+
+    private var hasValidProfile: Bool {
+        Self.isValidProfile(bot.profileID)
     }
 
     private func isAbsentOrString(_ value: GatewayJSON?) -> Bool {

@@ -212,6 +212,9 @@ struct GatewaySessionEvent: Equatable, Sendable {
     let sessionID: String
     let seq: Int
     let payload: Payload
+    /// Chat-scoped replay epoch carried by authority-format events; absent or
+    /// non-string values decode as nil. Fingerprints intentionally ignore it.
+    let replayEpoch: String?
 }
 
 struct GatewayServerRequest: Equatable, Sendable {
@@ -386,7 +389,13 @@ enum GatewayFrameCodec {
         } else {
             payload = .none
         }
-        return GatewaySessionEvent(type: type, sessionID: sessionID, seq: seq, payload: payload)
+        return GatewaySessionEvent(
+            type: type,
+            sessionID: sessionID,
+            seq: seq,
+            payload: payload,
+            replayEpoch: params["replay_epoch"]?.stringValue
+        )
     }
 
     static func encodeSessionEventsSince(id: Int, sessionID: String, lastSeen: Int) -> String {
@@ -432,5 +441,26 @@ enum GatewayFrameCodec {
         let quotedID = GatewayJSON.encodeJSONString(id)
         let quotedChoice = GatewayJSON.encodeJSONString(wireValue(for: choice))
         return "{\"jsonrpc\":\"2.0\",\"id\":\(quotedID),\"result\":{\"choice\":\(quotedChoice)}}"
+    }
+
+    static func encodeSessionResume(id: Int, profile: String, sessionID: String) -> String {
+        let quotedProfile = GatewayJSON.encodeJSONString(profile)
+        let quotedSession = GatewayJSON.encodeJSONString(sessionID)
+        return "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"method\":\"session.resume\",\"params\":{\"profile\":\(quotedProfile),\"session_id\":\(quotedSession),\"omit_messages\":true}}"
+    }
+
+    static func encodeApprovalRespond(
+        id: Int,
+        profile: String,
+        sessionID: String,
+        executionGeneration: Int,
+        promptID: String,
+        choice: ApprovalChoice
+    ) -> String {
+        let quotedProfile = GatewayJSON.encodeJSONString(profile)
+        let quotedSession = GatewayJSON.encodeJSONString(sessionID)
+        let quotedPrompt = GatewayJSON.encodeJSONString(promptID)
+        let quotedChoice = GatewayJSON.encodeJSONString(wireValue(for: choice))
+        return "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"method\":\"approval.respond\",\"params\":{\"profile\":\(quotedProfile),\"session_id\":\(quotedSession),\"execution_generation\":\(executionGeneration),\"prompt_id\":\(quotedPrompt),\"choice\":\(quotedChoice)}}"
     }
 }

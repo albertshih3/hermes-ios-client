@@ -42,6 +42,28 @@ struct GatewayFrameTests {
         #expect(GatewayFrameCodec.wireValue(for: .deny) == "deny")
         #expect(GatewayFrameCodec.encodeApprovalAnswer(id: "srq-1", choice: .allowOnce) == #"{"jsonrpc":"2.0","id":"srq-1","result":{"choice":"once"}}"#)
         #expect(GatewayFrameCodec.encodeApprovalAnswer(id: "srq-1", choice: .deny) == #"{"jsonrpc":"2.0","id":"srq-1","result":{"choice":"deny"}}"#)
+        #expect(GatewayFrameCodec.encodeSessionResume(id: 1, profile: "profile-a", sessionID: "live-1") == #"{"jsonrpc":"2.0","id":1,"method":"session.resume","params":{"profile":"profile-a","session_id":"live-1","omit_messages":true}}"#)
+        #expect(GatewayFrameCodec.encodeApprovalRespond(id: 2, profile: "profile-a", sessionID: "live-2", executionGeneration: 4, promptID: "p-1", choice: .allowOnce) == #"{"jsonrpc":"2.0","id":2,"method":"approval.respond","params":{"profile":"profile-a","session_id":"live-2","execution_generation":4,"prompt_id":"p-1","choice":"once"}}"#)
+        #expect(GatewayFrameCodec.encodeApprovalRespond(id: 3, profile: "profile-a", sessionID: "live-2", executionGeneration: 4, promptID: "p-1", choice: .deny) == #"{"jsonrpc":"2.0","id":3,"method":"approval.respond","params":{"profile":"profile-a","session_id":"live-2","execution_generation":4,"prompt_id":"p-1","choice":"deny"}}"#)
+    }
+
+    @Test func sessionEventReplayEpochIsOptionalStringAndFingerprintIgnoresIt() {
+        func event(_ text: String) -> GatewaySessionEvent? {
+            if case .success(.sessionEvent(let event)) = GatewayFrameCodec.decode(text) { return event }
+            return nil
+        }
+        let present = event(#"{"jsonrpc":"2.0","method":"event","params":{"type":"status.update","session_id":"live-1","seq":1,"replay_epoch":"epoch-a","payload":{"x":1}}}"#)
+        let absent = event(#"{"jsonrpc":"2.0","method":"event","params":{"type":"status.update","session_id":"live-1","seq":1,"payload":{"x":1}}}"#)
+        let nonString = event(#"{"jsonrpc":"2.0","method":"event","params":{"type":"status.update","session_id":"live-1","seq":1,"replay_epoch":7,"payload":{"x":1}}}"#)
+        #expect(present?.replayEpoch == "epoch-a")
+        #expect(absent?.replayEpoch == nil)
+        #expect(nonString?.replayEpoch == nil)
+        guard let present, let absent, let nonString else {
+            Issue.record("Expected decoded session events")
+            return
+        }
+        #expect(GatewayFingerprint.event(present) == GatewayFingerprint.event(absent))
+        #expect(GatewayFingerprint.event(present) == GatewayFingerprint.event(nonString))
     }
 
     @Test func decoderEnforcesPrintableASCIIIdentifiers() {

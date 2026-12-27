@@ -191,6 +191,18 @@ struct SessionApprovalGate: Equatable, Sendable {
         return result
     }
 
+    /// Drops closed ids an authoritative snapshot no longer lists so the
+    /// per-epoch closed set stays bounded.
+    mutating func retainClosedPromptIDs(_ ids: Set<String>) {
+        guard let epoch = replay.epoch else { return }
+        approvals.retainClosed(
+            connectionEpoch: epoch,
+            scope: session.scope,
+            conversationID: session.conversationID,
+            ids: ids
+        )
+    }
+
     /// Offers one live approval request on the confirmed epoch while the gate
     /// is actionable. Presentation changes invalidate earlier tokens.
     @discardableResult

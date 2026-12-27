@@ -21,6 +21,8 @@ struct ApprovalOffer: Equatable, Sendable, Identifiable {
     /// False when the request supplied no command or only whitespace, so the
     /// description is shown instead and the UI must not present it as a command.
     let hasCommand: Bool
+    /// Escaped machine/backend the command will run on, when supplied.
+    let runsOn: String?
 
     init(
         id: String,
@@ -31,7 +33,8 @@ struct ApprovalOffer: Equatable, Sendable, Identifiable {
         detail: String,
         choices: [ApprovalChoice],
         expiresAt: Int? = nil,
-        hasCommand: Bool = true
+        hasCommand: Bool = true,
+        runsOn: String? = nil
     ) {
         self.id = id
         self.rpcRequestID = rpcRequestID
@@ -42,6 +45,7 @@ struct ApprovalOffer: Equatable, Sendable, Identifiable {
         self.choices = choices
         self.expiresAt = expiresAt
         self.hasCommand = hasCommand
+        self.runsOn = runsOn
     }
 }
 
@@ -211,6 +215,22 @@ struct ApprovalCenter: Equatable, Sendable {
     /// closed because they live in the separate closed set.
     mutating func forgetAnsweredChoices() {
         resolved.removeAll()
+    }
+
+    /// Keeps only closed keys in the current epoch that an authoritative
+    /// snapshot still lists, bounding the closed set and dropping old epochs.
+    mutating func retainClosed(
+        connectionEpoch: String,
+        scope: AccountScope,
+        conversationID: String,
+        ids: Set<String>
+    ) {
+        closed = Set(closed.filter { key in
+            guard key.scope == scope,
+                  key.conversationID == conversationID
+            else { return true }
+            return key.connectionEpoch == connectionEpoch && ids.contains(key.rpcRequestID)
+        })
     }
 
     /// Withdraws an active offer, for example after `request.cancel` or a replay
