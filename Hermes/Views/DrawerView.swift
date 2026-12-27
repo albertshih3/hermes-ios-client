@@ -9,6 +9,7 @@ struct DrawerView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showSignOutConfirmation = false
     private var theme: HermesTheme { .palette(for: colorScheme) }
 
     private var drawerWidth: CGFloat {
@@ -36,11 +37,11 @@ struct DrawerView: View {
                     agentList
                         .padding(.top, 26)
                 } else {
-                    disconnectedCard
+                    liveCard
                         .padding(.top, 26)
                 }
 
-                Text(footerText)
+                Text(model.drawerFooterText)
                     .font(.footnote)
                     .foregroundStyle(theme.secondaryText.color)
                     .fixedSize(horizontal: false, vertical: true)
@@ -64,15 +65,20 @@ struct DrawerView: View {
         .accessibilityAction(.escape) {
             model.closeDrawer()
         }
-    }
-
-    private var footerText: String {
-        #if DEBUG
-        if model.isFixtureMode {
-            return "Fixture runs stay on this device. Nothing connects to a live service."
+        .sheet(
+            isPresented: Binding(
+                get: { model.isConnectSheetPresented },
+                set: { isPresented in
+                    if !isPresented { model.closeConnectSheet() }
+                }
+            )
+        ) {
+            ConnectSheet(
+                model: model,
+                initialAddress: model.live.prefillAddress ?? "",
+                initialCloudflare: model.live.prefillCloudflare
+            )
         }
-        #endif
-        return "No connection was attempted."
     }
 
     private var drawerBackground: some View {
@@ -171,15 +177,84 @@ struct DrawerView: View {
         }
     }
 
-    private var disconnectedCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Hermes is offline")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(theme.primaryText.color)
-            Text("Live sessions, calls, voice and attachments are unavailable in this build. Nothing is connected.")
-                .font(.footnote)
-                .foregroundStyle(theme.secondaryText.color)
-                .fixedSize(horizontal: false, vertical: true)
+    private var liveCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if model.isSignedIn {
+                Text("Signed in")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.primaryText.color)
+                if let origin = model.signedInOrigin {
+                    Text(origin)
+                        .font(.footnote)
+                        .foregroundStyle(theme.secondaryText.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let loaded = model.liveLastLoadedText {
+                    Text("Last loaded \(loaded)")
+                        .font(.footnote)
+                        .foregroundStyle(theme.secondaryText.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Read-only history of the main chat. Messages are not sent.")
+                    .font(.footnote)
+                    .foregroundStyle(theme.secondaryText.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let failure = model.liveFailure {
+                    Text(failure.message)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(theme.warning.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(failure.message)
+                }
+                if model.isOpeningLiveChat {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Opening…")
+                            .font(.footnote)
+                            .foregroundStyle(theme.secondaryText.color)
+                    }
+                }
+                VStack(spacing: 8) {
+                    if model.hasLoadedLiveHistory {
+                        drawerActionButton("Refresh", prominent: true) {
+                            Task { await model.refreshLiveChat() }
+                        }
+                        .disabled(model.isOpeningLiveChat)
+                    } else {
+                        drawerActionButton("Open chat", prominent: true) {
+                            Task { await model.openLiveChat() }
+                        }
+                        .disabled(model.isOpeningLiveChat)
+                    }
+                    if model.isOpeningLiveChat {
+                        drawerActionButton("Cancel") {
+                            Task { await model.cancelOpen() }
+                        }
+                    }
+                    Button(role: .destructive) {
+                        showSignOutConfirmation = true
+                    } label: {
+                        Text("Sign out")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.warning.color)
+                            .frame(maxWidth: .infinity, minHeight: ChatLayoutMetrics.hitTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                Text("Connect to Hermes")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.primaryText.color)
+                Text(UnavailableCopy.connectCard)
+                    .font(.footnote)
+                    .foregroundStyle(theme.secondaryText.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                drawerActionButton("Connect", prominent: true) {
+                    model.openConnectSheet()
+                }
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -191,6 +266,37 @@ struct DrawerView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(theme.hairline.color.opacity(0.8), lineWidth: 0.75)
         }
+        .confirmationDialog(
+            "Sign out?",
+            isPresented: $showSignOutConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Sign out", role: .destructive) {
+                Task { await model.signOut() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This device will forget the saved sign-in.")
+        }
+    }
+
+    private func drawerActionButton(
+        _ title: String,
+        prominent: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(prominent ? theme.onAccent.color : theme.primaryText.color)
+                .frame(maxWidth: .infinity, minHeight: ChatLayoutMetrics.hitTarget)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(prominent ? theme.accent(for: .plum).color : theme.background.color)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

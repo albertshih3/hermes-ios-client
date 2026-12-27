@@ -3,6 +3,7 @@ import Foundation
 enum ConnectionStatus: Equatable, Sendable {
     case disconnected
     case fixtureOffline
+    case liveReadOnly
 }
 
 /// Outgoing message handed to a transport. State never performs transport work.
@@ -68,6 +69,10 @@ struct ChatState: Equatable, Sendable {
     /// Starts a send in fixture-offline mode. Production disconnected state
     /// never creates an outgoing message and explains honestly.
     mutating func beginSend(clientMessageID: String, now: Date) -> OutgoingMessage? {
+        if connection == .liveReadOnly {
+            inlineNotice = UnavailableCopy.readOnlySend
+            return nil
+        }
         guard connection == .fixtureOffline, let key = sessionKey else {
             inlineNotice = "Not connected. Nothing was sent."
             return nil
@@ -151,6 +156,10 @@ struct ChatState: Equatable, Sendable {
         clientMessageID: String,
         now: Date
     ) -> OutgoingMessage? {
+        if connection == .liveReadOnly {
+            inlineNotice = UnavailableCopy.readOnlySend
+            return nil
+        }
         guard connection == .fixtureOffline, let key = sessionKey else {
             inlineNotice = "Not connected. Nothing was sent."
             return nil

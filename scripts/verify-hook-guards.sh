@@ -136,45 +136,97 @@ git restore tracked.txt
 echo "== release network guard =="
 NG_DIR="$SCRATCH/netguard"
 mkdir -p "$NG_DIR"
+NETWORK_GUARD="$REPO_ROOT/scripts/check-release-network.sh"
+expect_fail_message "network guard rejects missing app bundle" "app bundle not found" "$NETWORK_GUARD" "$NG_DIR/absent.app"
 mkdir -p "$NG_DIR/missing/Hermes.app"
-expect_fail_message "network guard rejects missing binary" "missing or unreadable" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/missing/Hermes.app"
+expect_fail_message "network guard rejects missing binary" "missing or unreadable" "$NETWORK_GUARD" "$NG_DIR/missing/Hermes.app"
 mkdir -p "$NG_DIR/text/Hermes.app"
 printf 'release-only\n' > "$NG_DIR/text/Hermes.app/Hermes"
-expect_fail_message "network guard rejects text file" "not a Mach-O executable" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/text/Hermes.app"
+expect_fail_message "network guard rejects text file" "not a Mach-O executable" "$NETWORK_GUARD" "$NG_DIR/text/Hermes.app"
 
 printf 'int main(void) { return 0; }\n' | xcrun clang -x c - -o "$NG_DIR/clean-macho"
 mkdir -p "$NG_DIR/clean/Hermes.app"
 cp "$NG_DIR/clean-macho" "$NG_DIR/clean/Hermes.app/Hermes"
-if "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/clean/Hermes.app" >/dev/null 2>&1; then
+if "$NETWORK_GUARD" "$NG_DIR/clean/Hermes.app" >/dev/null 2>&1; then
   echo "OK: network guard accepts clean Mach-O"
 else
   fail "network guard rejected clean Mach-O"
 fi
 
+printf 'const char *callback = "http://127.0.0.1/callback";\nconst char *allowed = "URLSession";\nint main(void) { return callback[0] == 0 || allowed[0] == 0; }\n' | xcrun clang -x c - -framework CFNetwork -Wl,-needed_framework,CFNetwork -o "$NG_DIR/allowed-macho"
+mkdir -p "$NG_DIR/allowed/Hermes.app"
+cp "$NG_DIR/allowed-macho" "$NG_DIR/allowed/Hermes.app/Hermes"
+cat > "$NG_DIR/allowed/Hermes.app/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Hermes</string></dict></plist>
+PLIST
+if "$NETWORK_GUARD" "$NG_DIR/allowed/Hermes.app" >/dev/null 2>&1; then
+  echo "OK: network guard accepts URLSession, CFNetwork and exact callback literal"
+else
+  fail "network guard rejected allowed URLSession/CFNetwork/callback app"
+fi
+
 printf '#include <sys/socket.h>\nint main(void) { return socket(0, 0, 0); }\n' | xcrun clang -x c - -o "$NG_DIR/net-macho"
 mkdir -p "$NG_DIR/net/Hermes.app"
 cp "$NG_DIR/net-macho" "$NG_DIR/net/Hermes.app/Hermes"
-expect_fail_message "network guard rejects Mach-O importing socket" "socket/connect symbol" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/net/Hermes.app"
+expect_fail_message "network guard rejects Mach-O importing socket" "socket/connect symbol" "$NETWORK_GUARD" "$NG_DIR/net/Hermes.app"
+
+for forbidden in getaddrinfo CFSocket CFStream NWConnection; do
+  printf 'const char *forbidden = "%s"; int main(void) { return forbidden[0] == 0; }\n' "$forbidden" | xcrun clang -x c - -O0 -o "$NG_DIR/$forbidden-macho"
+  mkdir -p "$NG_DIR/$forbidden/Hermes.app"
+  cp "$NG_DIR/$forbidden-macho" "$NG_DIR/$forbidden/Hermes.app/Hermes"
+  expect_fail_message "network guard rejects $forbidden" "$forbidden" "$NETWORK_GUARD" "$NG_DIR/$forbidden/Hermes.app"
+done
 
 printf 'const char *name = "RecordingGatewayTransport"; int main(void) { return name[0] == 0; }\n' | xcrun clang -x c - -O0 -o "$NG_DIR/record-macho"
 mkdir -p "$NG_DIR/record/Hermes.app"
 cp "$NG_DIR/record-macho" "$NG_DIR/record/Hermes.app/Hermes"
-expect_fail_message "network guard rejects recording transport name" "RecordingGatewayTransport" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/record/Hermes.app"
+expect_fail_message "network guard rejects recording transport name" "RecordingGatewayTransport" "$NETWORK_GUARD" "$NG_DIR/record/Hermes.app"
 
 mkdir -p "$NG_DIR/framework/Hermes.app/Frameworks/Bad.framework"
 cp "$NG_DIR/clean-macho" "$NG_DIR/framework/Hermes.app/Hermes"
 cp "$NG_DIR/net-macho" "$NG_DIR/framework/Hermes.app/Frameworks/Bad.framework/Bad"
-expect_fail_message "network guard rejects networking Mach-O in Frameworks" "socket/connect symbol" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/framework/Hermes.app"
+expect_fail_message "network guard rejects networking Mach-O in Frameworks" "socket/connect symbol" "$NETWORK_GUARD" "$NG_DIR/framework/Hermes.app"
 
 printf 'typedef struct nw_connection_s *nw_connection_t;\nnw_connection_t nw_connection_create(void *, void *);\nint main(void) { return nw_connection_create(0, 0) != 0; }\n' | xcrun clang -x c - -framework Network -o "$NG_DIR/nw-macho"
 mkdir -p "$NG_DIR/nw/Hermes.app"
 cp "$NG_DIR/nw-macho" "$NG_DIR/nw/Hermes.app/Hermes"
-expect_fail_message "network guard rejects nw_connection_create import" "nw_ found" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/nw/Hermes.app"
+expect_fail_message "network guard rejects nw_connection_create import" "nw_ found" "$NETWORK_GUARD" "$NG_DIR/nw/Hermes.app"
 
 printf 'int main(void) { return 0; }\n' | xcrun clang -x c - -framework Network -Wl,-needed_framework,Network -o "$NG_DIR/linked-network-macho"
 mkdir -p "$NG_DIR/linked-network/Hermes.app"
 cp "$NG_DIR/linked-network-macho" "$NG_DIR/linked-network/Hermes.app/Hermes"
-expect_fail_message "network guard rejects Mach-O linked to Network framework" "Network.framework" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/linked-network/Hermes.app"
+expect_fail_message "network guard rejects Mach-O linked to Network framework" "Network.framework" "$NETWORK_GUARD" "$NG_DIR/linked-network/Hermes.app"
+
+printf 'const char *url = "https://evil.example/steal"; int main(void) { return url[0] == 0; }\n' | xcrun clang -x c - -O0 -o "$NG_DIR/url-macho"
+mkdir -p "$NG_DIR/url/Hermes.app"
+cp "$NG_DIR/url-macho" "$NG_DIR/url/Hermes.app/Hermes"
+expect_fail_message "network guard rejects external URL literal" "URL literal with host" "$NETWORK_GUARD" "$NG_DIR/url/Hermes.app"
+
+printf 'const char *url = "wss://chat.example/api/ws"; int main(void) { return url[0] == 0; }\n' | xcrun clang -x c - -O0 -o "$NG_DIR/wsurl-macho"
+mkdir -p "$NG_DIR/wsurl/Hermes.app"
+cp "$NG_DIR/wsurl-macho" "$NG_DIR/wsurl/Hermes.app/Hermes"
+expect_fail_message "network guard rejects wss URL literal" "URL literal with host" "$NETWORK_GUARD" "$NG_DIR/wsurl/Hermes.app"
+
+printf 'const char url[] __attribute__((used, section("__DATA,__foo"))) = "https://evil.example/outside";\nint main(void) { return url[0] == 0; }\n' | xcrun clang -x c - -O0 -o "$NG_DIR/sectionurl-macho"
+mkdir -p "$NG_DIR/sectionurl/Hermes.app"
+cp "$NG_DIR/sectionurl-macho" "$NG_DIR/sectionurl/Hermes.app/Hermes"
+expect_fail_message "network guard rejects URL literal outside cstring section" "URL literal with host" "$NETWORK_GUARD" "$NG_DIR/sectionurl/Hermes.app"
+
+mkdir -p "$NG_DIR/ats/Hermes.app"
+cp "$NG_DIR/clean-macho" "$NG_DIR/ats/Hermes.app/Hermes"
+cat > "$NG_DIR/ats/Hermes.app/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Hermes</string><key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict></dict></plist>
+PLIST
+expect_fail_message "network guard rejects ATS key in Info.plist" "NSAppTransportSecurity" "$NETWORK_GUARD" "$NG_DIR/ats/Hermes.app"
+
+mkdir -p "$NG_DIR/badplist/Hermes.app"
+cp "$NG_DIR/clean-macho" "$NG_DIR/badplist/Hermes.app/Hermes"
+printf 'not a plist\n' > "$NG_DIR/badplist/Hermes.app/Info.plist"
+expect_fail_message "network guard fails closed on unreadable Info.plist" "plutil could not read Release Info.plist" "$NETWORK_GUARD" "$NG_DIR/badplist/Hermes.app"
 
 FIND_FAIL_BIN="$NG_DIR/findfail-bin"
 mkdir -p "$FIND_FAIL_BIN"
@@ -183,7 +235,7 @@ cat > "$FIND_FAIL_BIN/find" <<'STUB'
 exit 1
 STUB
 chmod +x "$FIND_FAIL_BIN/find"
-expect_fail_message "network guard fails closed on find error" "find failed" env PATH="$FIND_FAIL_BIN:$PATH" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/clean/Hermes.app"
+expect_fail_message "network guard fails closed on find error" "find failed" env PATH="$FIND_FAIL_BIN:$PATH" "$NETWORK_GUARD" "$NG_DIR/clean/Hermes.app"
 
 GREP_FAIL_BIN="$NG_DIR/grepfail-bin"
 mkdir -p "$GREP_FAIL_BIN"
@@ -197,7 +249,41 @@ done
 exec /usr/bin/grep "$@"
 STUB
 chmod +x "$GREP_FAIL_BIN/grep"
-expect_fail_message "network guard fails closed on grep error" "grep failed while scanning Release Mach-O" env PATH="$GREP_FAIL_BIN:$PATH" "$REPO_ROOT/scripts/check-release-no-network.sh" "$NG_DIR/clean/Hermes.app"
+expect_fail_message "network guard fails closed on grep error" "grep failed while scanning Release Mach-O" env PATH="$GREP_FAIL_BIN:$PATH" "$NETWORK_GUARD" "$NG_DIR/clean/Hermes.app"
+
+URL_GREP_FAIL_BIN="$NG_DIR/urlgrepfail-bin"
+mkdir -p "$URL_GREP_FAIL_BIN"
+cat > "$URL_GREP_FAIL_BIN/grep" <<'STUB'
+#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "-Eo" ]; then
+    exit 2
+  fi
+done
+exec /usr/bin/grep "$@"
+STUB
+chmod +x "$URL_GREP_FAIL_BIN/grep"
+expect_fail_message "network guard fails closed on URL scan grep error" "grep failed while scanning URL literals" env PATH="$URL_GREP_FAIL_BIN:$PATH" "$NETWORK_GUARD" "$NG_DIR/clean/Hermes.app"
+
+for tool in file nm strings otool; do
+  TOOL_FAIL_BIN="$NG_DIR/${tool}fail-bin"
+  mkdir -p "$TOOL_FAIL_BIN"
+  cat > "$TOOL_FAIL_BIN/$tool" <<STUB
+#!/bin/sh
+exit 1
+STUB
+  chmod +x "$TOOL_FAIL_BIN/$tool"
+  expect_fail_message "network guard fails closed on $tool error" "$tool could not" env PATH="$TOOL_FAIL_BIN:$PATH" "$NETWORK_GUARD" "$NG_DIR/clean/Hermes.app"
+done
+
+NM_EMPTY_BIN="$NG_DIR/nmempty-bin"
+mkdir -p "$NM_EMPTY_BIN"
+cat > "$NM_EMPTY_BIN/nm" <<'STUB'
+#!/bin/sh
+exit 0
+STUB
+chmod +x "$NM_EMPTY_BIN/nm"
+expect_fail_message "network guard fails closed on empty symbol table" "nm listed no symbols" env PATH="$NM_EMPTY_BIN:$PATH" "$NETWORK_GUARD" "$NG_DIR/clean/Hermes.app"
 
 CLEAN_MACHO="$NG_DIR/clean-macho"
 
@@ -206,7 +292,7 @@ PR_REPO="$SCRATCH/prepr-repo"
 FAKE_BIN="$SCRATCH/fakebin"
 PR_WORK="$SCRATCH/prepr-work"
 mkdir -p "$PR_REPO/scripts" "$PR_REPO/Hermes.xcodeproj" "$FAKE_BIN"
-for script in pre-pr.sh sha-guard.sh select-simulator.sh check-release-fixtures.sh check-release-no-network.sh check-debug-fixture-control.sh; do
+for script in pre-pr.sh sha-guard.sh select-simulator.sh check-release-fixtures.sh check-release-network.sh check-debug-fixture-control.sh; do
   cp "$REPO_ROOT/scripts/$script" "$PR_REPO/scripts/$script"
 done
 chmod +x "$PR_REPO"/scripts/*.sh

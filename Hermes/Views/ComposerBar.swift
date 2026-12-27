@@ -19,10 +19,7 @@ struct ComposerBar: View {
     }
 
     private var placeholder: String {
-        ComposerPlaceholder.text(
-            agentName: model.activeAgent?.displayName,
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
-        )
+        model.composerPlaceholder(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }
 
     private var trimmedIsEmpty: Bool {
